@@ -8,7 +8,7 @@ import {
   Scissors,
   User,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "wouter";
 import { Loader, SiteFooter, SiteHeader } from "../components/site/shell";
 import {
@@ -22,17 +22,45 @@ import {
   WEEKDAYS_SHORT,
   weekdayOf,
 } from "../lib/format";
+import { catalogCombos, isCombo } from "../lib/booking-combos";
 import { useAvailability, useCreateAppointment, useOpenDays } from "../queries/appointments";
 import { useActiveServices } from "../queries/services";
 import { useShopInfo } from "../queries/shop";
 import { useBarbers } from "../queries/staff";
 
+/**
+ * Rola a tela até o que acabou de aparecer (útil no celular, onde o próximo passo
+ * fica fora da tela). Centraliza quando cabe; se for maior que a tela, mostra o topo
+ * logo abaixo do cabeçalho fixo.
+ */
+function reveal(element: HTMLElement | null, onlyIfHidden = false) {
+  if (!element) return;
+  const header = (document.querySelector<HTMLElement>(".site-header")?.getBoundingClientRect().height ?? 64) + 8;
+  const rect = element.getBoundingClientRect();
+  const viewport = window.innerHeight;
+  if (onlyIfHidden && (window.matchMedia("(max-width: 639px) and (pointer: coarse)").matches || (rect.top >= header && rect.bottom <= viewport))) return;
+  const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  const room = viewport - header;
+  const offset = rect.height < room ? header + (room - rect.height) / 2 : header + 8;
+  window.scrollTo({ top: window.scrollY + rect.top - offset, behavior: reduce ? "auto" : "smooth" });
+}
+
 type Confirmed = Awaited<ReturnType<ReturnType<typeof useCreateAppointment>["mutateAsync"]>>;
 
 const STEP_LABELS = ["Serviços", "Barbeiro", "Data e hora", "Seus dados"];
 
+function LoadingError({ label, onRetry }: { label: string; onRetry: () => void }) {
+  return (
+    <div className="mt-3 rounded-md border border-border bg-ink-2/60 px-4 py-3 text-sm text-ash">
+      <p role="status">{label}</p>
+      <button type="button" className="btn-ghost mt-2" onClick={onRetry}>Tentar novamente</button>
+    </div>
+  );
+}
+
 export default function AgendarPage() {
   const [step, setStep] = useState(0);
+  const [serviceTab, setServiceTab] = useState<"individual" | "combo">("individual");
   const [serviceIds, setServiceIds] = useState<number[]>([]);
   const [staffId, setStaffId] = useState<number | null>(null);
   const [date, setDate] = useState<string | null>(null);
@@ -46,9 +74,40 @@ export default function AgendarPage() {
   const info = useShopInfo();
   const services = useActiveServices();
   const barbers = useBarbers();
-  const openDays = useOpenDays({ staffId, serviceIds });
-  const availability = useAvailability({ staffId, date, serviceIds });
+  const openDays = useOpenDays({ staffId: step >= 2 ? staffId : null, serviceIds });
+  const availability = useAvailability({ staffId: step >= 2 ? staffId : null, date, serviceIds });
   const create = useCreateAppointment();
+
+  const stepRef = useRef<HTMLDivElement>(null);
+  const timesRef = useRef<HTMLDivElement>(null);
+  const actionsRef = useRef<HTMLDivElement>(null);
+  const firstRender = useRef(true);
+
+  // novo passo: leva a tela até o conteúdo dele
+  useEffect(() => {
+    if (firstRender.current) {
+      firstRender.current = false;
+      return;
+    }
+    const id = requestAnimationFrame(() => reveal(stepRef.current));
+    return () => cancelAnimationFrame(id);
+  }, [step]);
+
+  // escolheu o dia: mostra os horários assim que carregarem
+  const timesReady = Boolean(date) && !availability.isLoading;
+  useEffect(() => {
+    if (!date) return;
+    const id = requestAnimationFrame(() => reveal(timesRef.current));
+    return () => cancelAnimationFrame(id);
+  }, [date, timesReady]);
+
+  // escolheu barbeiro ou horário: mostra o resumo e o botão Continuar
+  useEffect(() => {
+    if ((step === 1 && staffId) || (step === 2 && time)) {
+      const id = requestAnimationFrame(() => reveal(actionsRef.current, true));
+      return () => cancelAnimationFrame(id);
+    }
+  }, [staffId, time, step]);
 
   const chosen = useMemo(
     () => (services.data ?? []).filter((s) => serviceIds.includes(s.id)),
@@ -59,11 +118,22 @@ export default function AgendarPage() {
   const barber = (barbers.data ?? []).find((b) => b.id === staffId);
   const today = openDays.data?.now.date ?? info.data?.now.date ?? "";
 
+  const combos = useMemo(() => catalogCombos(services.data ?? []), [services.data]);
+  const selectedCombos = combos.filter(({ service }) => serviceIds.includes(service.id));
+  const included = new Set(selectedCombos.flatMap(({ parts }) => parts.map(({ id }) => id)));
+
   function toggleService(id: number) {
     setTime(null);
-    setServiceIds((prev) =>
-      prev.includes(id) ? prev.filter((value) => value !== id) : [...prev, id],
-    );
+    setServiceIds((prev) => {
+      if (prev.includes(id)) return prev.filter(value => value !== id);
+      const parts = combos.find(entry => entry.service.id === id)?.parts ?? [];
+      return [...prev.filter(value => !parts.some(part => part.id === value)), id];
+    });
+  }
+
+  function goBack(target: number) {
+    setFormError("");
+    setStep(target);
   }
 
   async function submit() {
@@ -71,7 +141,7 @@ export default function AgendarPage() {
     if (clientName.trim().length < 2) return setFormError("Informe seu nome completo.");
     if (clientPhone.replace(/\D/g, "").length < 10)
       return setFormError("Informe um WhatsApp válido com DDD.");
-    if (!staffId || !date || !time) return setFormError("Escolha barbeiro, data e horário.");
+    if (!staffId || !date || !time || !availability.data?.slots.includes(time)) return setFormError("Volte e escolha um horário disponível.");
     try {
       const result = await create.mutateAsync({
         staffId,
@@ -174,83 +244,81 @@ export default function AgendarPage() {
     );
   }
 
+  const slotStillOpen = Boolean(time && availability.data?.slots.includes(time));
   const canAdvance =
     (step === 0 && serviceIds.length > 0) ||
     (step === 1 && staffId !== null) ||
-    (step === 2 && Boolean(date && time));
+    (step === 2 && Boolean(date) && slotStillOpen);
 
   return (
     <div className="min-h-screen">
       <SiteHeader />
 
-      <div className="mx-auto w-full max-w-3xl px-4 py-10 sm:px-6">
+      <div className="mx-auto w-full max-w-3xl px-4 py-6 sm:px-6 sm:py-10">
         <p className="text-eyebrow">Agendamento</p>
-        <h1 className="mt-2 text-4xl text-bone sm:text-5xl">MARQUE SEU HORÁRIO</h1>
+        <h1 className="mt-2 text-3xl text-bone sm:text-5xl">MARQUE SEU HORÁRIO</h1>
 
         {/* passos */}
-        <div className="mt-7 flex items-center gap-2">
+        <div className="mt-5 flex items-center gap-2 sm:mt-7">
           {STEP_LABELS.map((label, index) => (
-            <div key={label} className="flex flex-1 items-center gap-2">
-              <div className="flex-1">
-                <div
-                  className={`h-1 rounded-full ${index <= step ? "bg-flame" : "bg-ink-3"}`}
+            <button key={label} type="button" aria-current={index === step ? "step" : undefined}
+              disabled={index >= step || create.isPending} onClick={() => goBack(index)}
+              className="min-w-0 flex-1 text-left enabled:hover:text-flame">
+              <span className="block">
+                <span
+                  className={`block h-1 rounded-full ${index <= step ? "bg-flame" : "bg-ink-3"}`}
                 />
-                <p
-                  className={`mt-2 text-[10px] font-semibold uppercase tracking-[0.14em] ${
+                <span
+                  className={`mt-2 block text-[10px] font-semibold uppercase tracking-[0.14em] ${
                     index <= step ? "text-bone" : "text-ash/60"
                   }`}
                 >
                   {label}
-                </p>
-              </div>
-            </div>
+                </span>
+              </span>
+            </button>
           ))}
         </div>
 
-        <div className="mt-8">
+        <div ref={stepRef} className="mt-5 sm:mt-8">
+          {step > 0 && (
+            <button type="button" className="btn-ghost mb-4" disabled={create.isPending} onClick={() => goBack(step - 1)}>
+              <ArrowLeft className="size-4" /> Voltar
+            </button>
+          )}
           {/* 1 — serviços */}
           {step === 0 && (
             <section className="rise">
               <h2 className="text-2xl text-bone">O QUE VOCÊ VAI FAZER?</h2>
-              <p className="mt-1 text-sm text-ash">
-                Pode escolher mais de um — somamos o valor e o tempo.
-              </p>
-              {services.isLoading ? (
-                <Loader />
+              <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="Categorias de serviços">
+                {([
+                  ["individual", "Individuais"], ["combo", "Combos"],
+                ] as const).map(([value, label]) => (
+                  <button key={value} type="button" aria-pressed={serviceTab === value}
+                    className={serviceTab === value ? "chip-active min-h-10" : "chip min-h-10"}
+                    onClick={() => setServiceTab(value)}>{label}</button>
+                ))}
+              </div>
+              {services.isLoading ? <Loader /> : services.isError && !services.data ? (
+                <LoadingError label="Não foi possível carregar os serviços." onRetry={() => void services.refetch()} />
               ) : (
-                <div className="mt-5 grid gap-3 sm:grid-cols-2">
-                  {(services.data ?? []).map((service) => {
+                <div className="mt-3 grid gap-2 sm:grid-cols-2 sm:gap-3">
+                  {(services.data ?? []).filter(service => isCombo(service) === (serviceTab === "combo")).map((service) => {
                     const active = serviceIds.includes(service.id);
+                    const parts = combos.find(entry => entry.service.id === service.id)?.parts ?? [];
+                    const overlaps = !active && parts.some(part => included.has(part.id));
+                    const bundled = !active && included.has(service.id);
                     return (
-                      <button
-                        key={service.id}
-                        type="button"
+                      <button key={service.id} type="button" aria-pressed={active} disabled={overlaps || bundled}
                         onClick={() => toggleService(service.id)}
-                        className={`flex items-start justify-between gap-3 rounded-lg border p-4 text-left transition ${
-                          active
-                            ? "border-flame bg-flame/10"
-                            : "border-border bg-ink-2/60 hover:border-flame/40"
-                        }`}
-                      >
-                        <span>
-                          <span className="block text-[15px] font-medium text-bone">
-                            {service.name}
-                          </span>
-                          <span className="mt-1 flex items-center gap-1.5 text-xs text-ash">
-                            <Clock className="size-3.5" /> {durationLabel(service.durationMin)}
-                          </span>
+                        className={`flex min-h-20 w-full items-center gap-2.5 rounded-lg border px-3 py-2 text-left transition min-[360px]:min-h-[72px] sm:min-h-[96px] sm:gap-3 sm:p-4 ${active ? "border-flame bg-flame/10" : "border-border bg-ink-2/60 hover:border-flame/40"} disabled:opacity-55`}>
+                        <span className="min-w-0 flex-1">
+                          <span className="block wrap-anywhere text-sm font-medium leading-snug text-bone sm:text-[15px]">{service.name}</span>
+                          <span className="block text-[11px] text-ash sm:mt-1 sm:text-xs">{bundled ? "Já incluído no combo" : overlaps ? "Combo incompatível" : durationLabel(service.durationMin)}</span>
                         </span>
-                        <span className="flex flex-col items-end gap-2">
-                          <span className="font-display text-xl text-flame">
-                            {currency(service.priceCents)}
-                          </span>
-                          <span
-                            className={`grid size-5 place-items-center rounded border ${
-                              active ? "border-flame bg-flame" : "border-input"
-                            }`}
-                          >
-                            {active && <Check className="size-3.5 text-[#100d06]" />}
-                          </span>
+                        <span className="shrink-0 font-display text-lg text-flame sm:text-xl">{currency(service.priceCents)}</span>
+                        <span aria-hidden="true" className={`grid size-4 shrink-0 place-items-center rounded border sm:size-5 ${active ? "border-flame bg-flame" : "border-input"}`}>
+                          {active && <Check className="size-3.5 text-[#100d06]" />}
                         </span>
                       </button>
                     );
@@ -266,6 +334,10 @@ export default function AgendarPage() {
               <h2 className="text-2xl text-bone">COM QUEM?</h2>
               {barbers.isLoading ? (
                 <Loader />
+              ) : barbers.isError && !barbers.data ? (
+                <LoadingError label="Não foi possível carregar a equipe." onRetry={() => void barbers.refetch()} />
+              ) : !barbers.data?.length ? (
+                <p className="mt-4 text-sm text-ash">Nenhum barbeiro disponível para agendamento.</p>
               ) : (
                 <div className="mt-5 grid gap-3 sm:grid-cols-2">
                   {(barbers.data ?? []).map((option) => (
@@ -273,6 +345,7 @@ export default function AgendarPage() {
                       key={option.id}
                       type="button"
                       onClick={() => {
+                        if (staffId === option.id) return;
                         setStaffId(option.id);
                         setDate(null);
                         setTime(null);
@@ -311,6 +384,8 @@ export default function AgendarPage() {
               <h2 className="text-2xl text-bone">QUANDO?</h2>
               {openDays.isLoading ? (
                 <Loader label="Buscando dias livres..." />
+              ) : openDays.isError && !openDays.data ? (
+                <LoadingError label="Não foi possível consultar os dias livres." onRetry={() => void openDays.refetch()} />
               ) : (
                 <div className="mt-4 -mx-1 flex gap-2 overflow-x-auto px-1 pb-2">
                   {(openDays.data?.days ?? []).map((day) => {
@@ -319,8 +394,9 @@ export default function AgendarPage() {
                       <button
                         key={day.date}
                         type="button"
-                        disabled={!day.hasSlots}
+                        disabled={!day.hasSlots || day.shopClosed}
                         onClick={() => {
+                          if (date === day.date) return;
                           setDate(day.date);
                           setTime(null);
                         }}
@@ -339,7 +415,11 @@ export default function AgendarPage() {
                           {dateShort(day.date)}
                         </span>
                         <span className="mt-0.5 block text-[10px] text-ash">
-                          {day.hasSlots ? `${day.slotCount} livres` : "sem vaga"}
+                          {day.shopClosed
+                            ? "Loja fechada"
+                            : day.hasSlots
+                              ? `${day.slotCount} livres`
+                              : "sem vaga"}
                         </span>
                       </button>
                     );
@@ -348,10 +428,12 @@ export default function AgendarPage() {
               )}
 
               {date && (
-                <div className="mt-6">
+                <div ref={timesRef} className="mt-6 scroll-mt-20">
                   <p className="text-eyebrow">Horários livres — {dateBr(date)}</p>
                   {availability.isLoading ? (
                     <Loader label="Verificando horários..." />
+                  ) : availability.isError && !availability.data ? (
+                    <LoadingError label="Não foi possível consultar os horários." onRetry={() => void availability.refetch()} />
                   ) : availability.data?.slots.length ? (
                     <div className="mt-3 grid grid-cols-3 gap-2 sm:grid-cols-5">
                       {availability.data.slots.map((slot) => (
@@ -371,8 +453,10 @@ export default function AgendarPage() {
                     </div>
                   ) : (
                     <p className="mt-3 rounded-md border border-border bg-ink-2/60 px-4 py-3 text-sm text-ash">
-                      {availability.data?.closed
-                        ? "A barbearia está fechada nesse dia."
+                      {availability.data?.shopClosed
+                        ? "Loja fechada nesse dia."
+                        : availability.data?.closed
+                        ? "Esse barbeiro não atende nesse dia. Escolha outra data."
                         : "Não há mais horários livres nesse dia. Escolha outra data."}
                     </p>
                   )}
@@ -431,14 +515,24 @@ export default function AgendarPage() {
                     maxLength={500}
                   />
                 </div>
+                <p className="rounded-md border border-border bg-ink-2/60 px-4 py-3 text-xs leading-relaxed text-ash">
+                  <span className="font-semibold text-bone">Seus dados e a LGPD:</span> usamos seu
+                  nome e WhatsApp só para reservar o horário, confirmar ou avisar mudanças no seu
+                  atendimento e manter o histórico da barbearia. Ao confirmar, você declara que leu a{" "}
+                  <Link to="/privacidade" className="text-flame underline underline-offset-2">
+                    Política de Privacidade
+                  </Link>
+                  .
+                </p>
               </div>
             </section>
           )}
         </div>
 
+        <div ref={actionsRef}>
         {/* resumo */}
         {serviceIds.length > 0 && (
-          <div className="mt-8 card-base p-5">
+          <div className={`mt-6 card-base p-4 sm:mt-8 sm:p-5 ${step === 3 ? "" : "booking-desktop-summary"}`}>
             <p className="text-eyebrow">Resumo</p>
             <div className="mt-3 space-y-2 text-sm">
               {chosen.map((service) => (
@@ -481,27 +575,23 @@ export default function AgendarPage() {
         )}
 
         {formError && (
-          <p className="mt-4 rounded-md border border-rust/40 bg-rust/10 px-4 py-3 text-sm text-rust">
+          <p role="alert" className="mt-4 rounded-md border border-rust/40 bg-rust/10 px-4 py-3 text-sm text-rust">
             {formError}
           </p>
         )}
 
-        <div className="mt-6 flex items-center justify-between gap-3">
-          <button
-            type="button"
-            onClick={() => (step === 0 ? undefined : setStep((v) => v - 1))}
-            disabled={step === 0}
-            className="btn-ghost disabled:opacity-40"
-          >
-            <ArrowLeft className="size-4" /> Voltar
-          </button>
+        <div data-booking-dock className="booking-actions flex items-center gap-2">
+          <div className="booking-mobile-total min-w-0 flex-1" aria-live="polite">
+            <span className="block text-[10px] leading-none text-ash">Total</span>
+            <span className="block whitespace-nowrap font-display text-xl text-flame">{currency(totalCents)}</span>
+          </div>
 
           {step < 3 ? (
             <button
               type="button"
               onClick={() => setStep((v) => v + 1)}
               disabled={!canAdvance}
-              className="btn-primary"
+              className="btn-primary ml-auto"
             >
               Continuar <ChevronRight className="size-4" />
             </button>
@@ -510,7 +600,7 @@ export default function AgendarPage() {
               type="button"
               onClick={submit}
               disabled={create.isPending}
-              className="btn-primary"
+              className="btn-primary ml-auto px-3 text-sm sm:px-4"
             >
               {create.isPending ? (
                 <>
@@ -523,13 +613,16 @@ export default function AgendarPage() {
             </button>
           )}
         </div>
+        </div>
       </div>
 
+      <div className="booking-footer">
       <SiteFooter
         phone={info.data?.settings.shopPhone}
         address={info.data?.settings.address}
         instagram={info.data?.settings.instagram}
       />
+      </div>
     </div>
   );
 }

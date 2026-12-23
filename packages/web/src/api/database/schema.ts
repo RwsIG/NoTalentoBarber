@@ -8,7 +8,7 @@ export const staff = sqliteTable("staff", {
   userId: text("user_id").notNull().unique(),
   name: text("name").notNull(),
   phone: text("phone").notNull().default(""),
-  role: text("role", { enum: ["owner", "barber"] })
+  role: text("role", { enum: ["owner", "barber", "admin"] })
     .notNull()
     .default("barber"),
   bio: text("bio").notNull().default(""),
@@ -59,6 +59,8 @@ export const businessHours = sqliteTable(
     closeTime: text("close_time").notNull().default("19:00"),
     breakStart: text("break_start"),
     breakEnd: text("break_end"),
+    /** Grade individual, nula para seguir o intervalo geral. */
+    slotStepMin: integer("slot_step_min"),
   },
   (table) => [uniqueIndex("business_hours_scope_day").on(table.staffId, table.dayOfWeek)],
 );
@@ -66,7 +68,7 @@ export const businessHours = sqliteTable(
 /** Configuração geral (linha única, id = 1). */
 export const settings = sqliteTable("settings", {
   id: integer("id").primaryKey({ autoIncrement: true }),
-  shopName: text("shop_name").notNull().default("Barbearia Alerhand"),
+  shopName: text("shop_name").notNull().default("No Talento"),
   shopPhone: text("shop_phone").notNull().default(""),
   address: text("address").notNull().default(""),
   instagram: text("instagram").notNull().default(""),

@@ -17,12 +17,16 @@ import { EmptyState, PainelLayout, PanelLoader } from "../../components/painel/l
 import { AgendaCalendar, type CalendarView } from "../../components/painel/agenda-calendar";
 import { useToast } from "../../components/ui/toast";
 import {
+  WEEKDAYS_SHORT,
+  addDays,
   currency,
   dateBr,
   durationLabel,
   errorMessage,
   maskPhone,
+  weekdayOf,
 } from "../../lib/format";
+import { useBarbers } from "../../queries/staff";
 import {
   useCancelByStaff,
   useCompleteAppointment,
@@ -75,7 +79,7 @@ function AgendaContent({ role, staffId }: { role: "owner" | "barber"; staffId: n
   const [focusedId, setFocusedId] = useState<number | null>(null);
   const { prefill, clear: clearPrefill } = usePrefillFromUrl();
   const [filterStaff, setFilterStaff] = useState<number | null>(null);
-  const [fit, setFit] = useState<{ date: string; staffId: number; name: string; time: string } | null>(null);
+  const [fit, setFit] = useState<{ date: string; staffId: number | null; time: string | null } | null>(null);
   const [confirmCancelId, setConfirmCancelId] = useState<number | null>(null);
   const [completing, setCompleting] = useState<{
     id: number;
@@ -185,7 +189,7 @@ function AgendaContent({ role, staffId }: { role: "owner" | "barber"; staffId: n
         view={view}
         onView={(value) => { setView(value); setFocusedId(null); }}
         onSelect={(value) => { setSelectedDate(value); setFocusedId(null); setConfirmCancelId(null); }}
-        onFit={(value, id, name, time) => setFit({ date: value, staffId: id, name, time })}
+        onFit={(value, id, _name, time) => setFit({ date: value, staffId: id, time })}
         onAppointment={(value, id) => { setSelectedDate(value); setFocusedId(id); setConfirmCancelId(null); }}
       />
 
@@ -213,7 +217,9 @@ function AgendaContent({ role, staffId }: { role: "owner" | "barber"; staffId: n
                     <p className="text-xs text-ash">
                       {block.hours.isOpen
                         ? `${block.hours.openTime} – ${block.hours.closeTime}`
-                        : "Sem atendimento nesse dia"}
+                        : block.hours.shopClosed
+                          ? "Loja fechada"
+                          : "Sem atendimento nesse dia"}
                       {" · "}
                       {active.length} agendamento(s)
                     </p>
@@ -366,7 +372,9 @@ function AgendaContent({ role, staffId }: { role: "owner" | "barber"; staffId: n
                     <p className="mt-2 text-sm text-ash/80">
                       {block.hours.isOpen
                         ? "Nenhum horário livre restante nesse dia."
-                        : "Fechado nesse dia."}
+                        : block.hours.shopClosed
+                          ? "Loja fechada nesse dia."
+                          : "Fechado nesse dia."}
                     </p>
                   ) : (
                     <div className="mt-3 flex flex-wrap gap-2">
@@ -375,7 +383,7 @@ function AgendaContent({ role, staffId }: { role: "owner" | "barber"; staffId: n
                           key={slot}
                           type="button"
                           onClick={() =>
-                            setFit({ date, staffId: block.barber.id, name: block.barber.name, time: slot })
+                            setFit({ date, staffId: block.barber.id, time: slot })
                           }
                           className="rounded-md border border-border bg-ink-2/70 px-3 py-2 text-xs font-medium text-bone transition hover:border-flame/60 hover:text-flame"
                         >
@@ -419,7 +427,9 @@ function AgendaContent({ role, staffId }: { role: "owner" | "barber"; staffId: n
           date={fit.date}
           time={fit.time}
           staffId={fit.staffId}
-          barberName={fit.name}
+          today={serverToday}
+          role={role}
+          myStaffId={staffId}
           prefill={prefill}
           onClose={() => {
             setFit(null);
@@ -432,20 +442,38 @@ function AgendaContent({ role, staffId }: { role: "owner" | "barber"; staffId: n
 }
 
 function FitModal({
-  date,
-  time,
-  staffId,
-  barberName,
+  date: initialDate,
+  time: initialTime,
+  staffId: initialStaffId,
+  today,
+  role,
+  myStaffId,
   prefill,
   onClose,
 }: {
   date: string;
-  time: string;
-  staffId: number;
-  barberName: string;
+  time: string | null;
+  staffId: number | null;
+  today: string;
+  role: "owner" | "barber";
+  myStaffId: number;
   prefill?: { name: string; phone: string } | null;
   onClose: () => void;
 }) {
+  const barbers = useBarbers();
+  // barbeiro só encaixa na própria agenda; dono/admin escolhe qualquer um
+  const barberOptions = useMemo(
+    () => (barbers.data ?? []).filter((b) => role === "owner" || b.id === myStaffId),
+    [barbers.data, role, myStaffId],
+  );
+  const [staffId, setStaffId] = useState<number | null>(
+    role === "owner" ? initialStaffId : myStaffId,
+  );
+  const [date, setDate] = useState(initialDate < today ? today : initialDate);
+  const [time, setTime] = useState<string | null>(initialTime);
+  const barberName = barberOptions.find((b) => b.id === staffId)?.name ?? "";
+  const quickDays = useMemo(() => Array.from({ length: 14 }, (_, i) => addDays(today, i)), [today]);
+
   const [serviceIds, setServiceIds] = useState<number[]>([]);
   const [clientName, setClientName] = useState(prefill?.name ?? "");
   const [clientPhone, setClientPhone] = useState(prefill ? maskPhone(prefill.phone) : "");
@@ -466,17 +494,20 @@ function FitModal({
     staffId,
     date,
     serviceIds,
-    enabled: serviceIds.length > 0,
+    enabled: serviceIds.length > 0 && staffId !== null,
   });
+  const slots = availability.data?.slots ?? [];
 
   const chosen = (services.data ?? []).filter((s) => serviceIds.includes(s.id));
   const totalCents = chosen.reduce((sum, s) => sum + s.priceCents, 0);
   const totalMin = chosen.reduce((sum, s) => sum + s.durationMin, 0);
-  const slotStillFree = availability.data ? availability.data.slots.includes(time) : true;
+  const slotStillFree = !time || !availability.data ? true : availability.data.slots.includes(time);
 
   async function submit() {
     setError("");
+    if (!staffId) return setError("Escolha o barbeiro.");
     if (serviceIds.length === 0) return setError("Escolha pelo menos um serviço.");
+    if (!time) return setError("Escolha o horário.");
     if (clientName.trim().length < 2) return setError("Informe o nome do cliente.");
     if (clientPhone.replace(/\D/g, "").length < 8) return setError("Informe o telefone.");
     try {
@@ -503,9 +534,9 @@ function FitModal({
           <div>
             <p className="text-eyebrow">Encaixe</p>
             <h2 className="mt-1 text-2xl text-bone">
-              {time} · {dateBr(date)}
+              {time ?? "--:--"} · {dateBr(date)}
             </h2>
-            <p className="text-sm text-ash">{barberName}</p>
+            <p className="text-sm text-ash">{barberName || "Escolha o barbeiro"}</p>
           </div>
           <button
             type="button"
@@ -538,6 +569,75 @@ function FitModal({
         ) : (
           <>
             <div className="mt-5">
+              <p className="label-base">Barbeiro</p>
+              {barbers.isLoading ? (
+                <PanelLoader />
+              ) : (
+                <div className="flex flex-wrap gap-2">
+                  {barberOptions.map((barber) => (
+                    <button
+                      key={barber.id}
+                      type="button"
+                      disabled={role !== "owner"}
+                      onClick={() => {
+                        setStaffId(barber.id);
+                        setTime(null);
+                      }}
+                      className={`rounded-md border px-3 py-2 text-sm transition ${
+                        staffId === barber.id
+                          ? "border-flame bg-flame/10 text-bone"
+                          : "border-border bg-ink-3/50 text-ash hover:text-bone"
+                      }`}
+                    >
+                      {barber.name}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="mt-5">
+              <p className="label-base">Dia</p>
+              <div className="no-scrollbar -mx-1 flex gap-2 overflow-x-auto px-1 pb-1">
+                {quickDays.map((day) => (
+                  <button
+                    key={day}
+                    type="button"
+                    onClick={() => {
+                      setDate(day);
+                      setTime(null);
+                    }}
+                    className={`shrink-0 rounded-md border px-3 py-2 text-center text-xs transition ${
+                      date === day
+                        ? "border-flame bg-flame/10 text-bone"
+                        : "border-border bg-ink-3/50 text-ash hover:text-bone"
+                    }`}
+                  >
+                    <span className="block text-[10px] uppercase tracking-[0.12em]">
+                      {day === today ? "Hoje" : WEEKDAYS_SHORT[weekdayOf(day)]}
+                    </span>
+                    <span className="block font-display text-lg leading-none">
+                      {day.slice(8, 10)}/{day.slice(5, 7)}
+                    </span>
+                  </button>
+                ))}
+              </div>
+              <input
+                type="date"
+                className="field mt-2"
+                min={today}
+                value={date}
+                onChange={(event) => {
+                  if (event.target.value) {
+                    setDate(event.target.value < today ? today : event.target.value);
+                    setTime(null);
+                  }
+                }}
+                aria-label="Outra data"
+              />
+            </div>
+
+            <div className="mt-5">
               <p className="label-base">Serviços</p>
               {services.isLoading ? (
                 <PanelLoader />
@@ -569,6 +669,44 @@ function FitModal({
                       </button>
                     );
                   })}
+                </div>
+              )}
+            </div>
+
+            <div className="mt-5">
+              <p className="label-base">Horário</p>
+              {!staffId ? (
+                <p className="text-sm text-ash">Escolha o barbeiro primeiro.</p>
+              ) : serviceIds.length === 0 ? (
+                <p className="text-sm text-ash">
+                  Escolha os serviços para ver os horários livres{time ? ` (selecionado: ${time})` : ""}.
+                </p>
+              ) : availability.isLoading ? (
+                <PanelLoader />
+              ) : availability.data?.shopClosed ? (
+                <p className="rounded-md border border-rust/40 bg-rust/10 px-4 py-3 text-sm text-rust">
+                  Loja fechada nesse dia. Escolha outro dia.
+                </p>
+              ) : availability.data?.closed ? (
+                <p className="text-sm text-ash">Esse barbeiro não atende nesse dia.</p>
+              ) : slots.length === 0 ? (
+                <p className="text-sm text-ash">Nenhum horário livre nesse dia.</p>
+              ) : (
+                <div className="grid grid-cols-4 gap-2 sm:grid-cols-5">
+                  {slots.map((slot) => (
+                    <button
+                      key={slot}
+                      type="button"
+                      onClick={() => setTime(slot)}
+                      className={`rounded-md border px-2 py-2 text-sm font-medium transition ${
+                        time === slot
+                          ? "border-flame bg-flame text-ink"
+                          : "border-border bg-ink-3/50 text-bone hover:border-flame/60"
+                      }`}
+                    >
+                      {slot}
+                    </button>
+                  ))}
                 </div>
               )}
             </div>

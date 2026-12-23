@@ -1,11 +1,12 @@
 import { ORPCError } from "@orpc/server";
-import { asc, desc, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import * as schema from "../database/schema";
 import { db } from "../lib/db";
 import { getSettings } from "../lib/shop";
 import { nowInTimezone } from "../lib/time";
-import { staffOnly } from "../middleware/auth";
+import { ownerOnly, staffOnly } from "../middleware/auth";
+import { isManager, visibleStaff } from "../lib/roles";
 
 type AppointmentRow = typeof schema.appointments.$inferSelect;
 type ServiceRow = typeof schema.appointmentServices.$inferSelect;
@@ -51,15 +52,15 @@ function countInto(counters: Counters, row: AppointmentRow) {
   if (row.status === "no_show") counters.noShow += 1;
 }
 
-async function loadScope(role: "owner" | "barber", myStaffId: number, filterStaffId: number | null) {
-  const barbers = await db.select().from(schema.staff).orderBy(asc(schema.staff.id));
+async function loadScope(role: string, myStaffId: number, filterStaffId: number | null) {
+  const barbers = await db.select().from(schema.staff).where(visibleStaff).orderBy(asc(schema.staff.id));
   const rows = await db
     .select()
     .from(schema.appointments)
     .orderBy(desc(schema.appointments.date), desc(schema.appointments.startTime));
 
   // Barbeiro só vê o histórico dele. Dono vê tudo, com filtro opcional por barbeiro.
-  const scopeStaffId = role === "owner" ? filterStaffId : myStaffId;
+  const scopeStaffId = isManager(role) ? filterStaffId : myStaffId;
   const visible = scopeStaffId ? rows.filter((r) => r.staffId === scopeStaffId) : rows;
 
   const items = visible.length
@@ -278,7 +279,7 @@ export const clients = {
         firstName: split.firstName,
         lastName: split.lastName,
         phone: newest.clientPhone.trim(),
-        scope: context.staff.role === "owner" ? "shop" : "mine",
+        scope: isManager(context.staff.role) ? "shop" : "mine",
         summary: {
           visits: counters.done,
           scheduled: counters.confirmed,
@@ -321,5 +322,56 @@ export const clients = {
           services: servicesOfRow(items, row.id),
         })),
       };
+    }),
+
+  /**
+   * LGPD: apaga o nome, o WhatsApp e as observações de um cliente em
+   * todos os agendamentos. Fica só o registro anônimo (data, serviço, valor) para
+   * o financeiro continuar fechando. Horários futuros dele são cancelados.
+   * Só o proprietário/administrador pode fazer isso, e não tem como desfazer.
+   */
+  anonymize: ownerOnly
+    .input(
+      z.object({
+        phone: z.string().min(3).max(20),
+        confirm: z.literal("APAGAR"),
+      }),
+    )
+    .handler(async ({ input }) => {
+      const key = clientKey(input.phone);
+      if (key.length < 8) {
+        throw new ORPCError("BAD_REQUEST", { message: "Telefone inválido." });
+      }
+      const settings = await getSettings();
+      const now = nowInTimezone(settings.timezone);
+      const all = await db
+        .select({
+          id: schema.appointments.id,
+          clientPhone: schema.appointments.clientPhone,
+          status: schema.appointments.status,
+          date: schema.appointments.date,
+          startTime: schema.appointments.startTime,
+        })
+        .from(schema.appointments);
+      const rows = all.filter((row) => clientKey(row.clientPhone) === key);
+      if (rows.length === 0) {
+        throw new ORPCError("NOT_FOUND", { message: "Cliente não encontrado." });
+      }
+      const future = rows.filter((row) =>
+        row.status === "confirmed" && (row.date > now.date || (row.date === now.date && row.startTime > now.time)),
+      );
+      const ids = (list: typeof rows) =>
+        Array.from({ length: Math.ceil(list.length / 400) }, (_, i) => list.slice(i * 400, i * 400 + 400).map((row) => row.id));
+      const cancel = ids(future).map((part) => db
+        .update(schema.appointments)
+        .set({ status: "cancelled", cancelledBy: "staff", cancelledAt: new Date() })
+        .where(and(inArray(schema.appointments.id, part), eq(schema.appointments.status, "confirmed"))));
+      const scrub = ids(rows).map((part) => db
+        .update(schema.appointments)
+        .set({ clientName: "Cliente anônimo (LGPD)", clientPhone: "", notes: "" })
+        .where(inArray(schema.appointments.id, part)));
+      await db.batch([scrub[0], ...scrub.slice(1), ...cancel]);
+      return { ok: true };
+
     }),
 };

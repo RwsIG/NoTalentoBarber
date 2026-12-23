@@ -4,10 +4,11 @@ import { z } from "zod";
 import { base } from "../__core/app";
 import { db } from "../lib/db";
 import * as schema from "../database/schema";
-import { getEffectiveDayHours, getSettings, getShopHours } from "../lib/shop";
+import { getSettings, getShopHours, resolveDayHours } from "../lib/shop";
 import { nowInTimezone } from "../lib/time";
 import { imagePathSchema } from "../lib/security";
 import { ownerOnly, staffOnly } from "../middleware/auth";
+import { isManager } from "../lib/roles";
 
 const timeSchema = z
   .string()
@@ -37,7 +38,9 @@ export const shop = {
     const settings = await getSettings();
     const hours = await getShopHours();
     const now = nowInTimezone(settings.timezone);
-    return { settings, hours, now };
+    /** Banco local (arquivo) = site de teste. Em produção (Turso) é sempre false. */
+    const testSite = (process.env.DATABASE_URL ?? "").startsWith("file:");
+    return { settings, hours, now, testSite };
   }),
 
   /** Hora atual segundo o servidor (fonte de verdade para o que já passou). */
@@ -113,7 +116,7 @@ export const shop = {
   staffHours: staffOnly
     .input(z.object({ staffId: z.number().int() }))
     .handler(async ({ input, context }) => {
-      if (context.staff.role !== "owner" && context.staff.id !== input.staffId) {
+      if (!isManager(context.staff.role) && context.staff.id !== input.staffId) {
         throw new ORPCError("FORBIDDEN", { message: "Você só pode ver o seu horário." });
       }
       const own = await db
@@ -121,10 +124,11 @@ export const shop = {
         .from(schema.businessHours)
         .where(eq(schema.businessHours.staffId, input.staffId))
         .orderBy(asc(schema.businessHours.dayOfWeek));
-      const effective = await Promise.all(
-        Array.from({ length: 7 }, (_, day) => getEffectiveDayHours(input.staffId, day)),
-      );
-      return { custom: own, effective, usesShopHours: own.length === 0 };
+      const shopHours = await getShopHours();
+      const effective = Array.from({ length: 7 }, (_, day) => resolveDayHours(
+        shopHours.find((row) => row.dayOfWeek === day), own.find((row) => row.dayOfWeek === day),
+      ));
+      return { custom: own, effective, usesShopHours: own.length === 0, slotStepMin: own[0]?.slotStepMin ?? null };
     }),
 
   /** Define (ou remove) o horário próprio de um funcionário. */
@@ -134,22 +138,26 @@ export const shop = {
         staffId: z.number().int(),
         useShopHours: z.boolean(),
         days: z.array(dayHoursSchema).length(7).optional(),
+        slotStepMin: z.number().int().min(5).max(120).nullable().optional(),
       }),
     )
     .handler(async ({ input }) => {
       const [member] = await db.select({ id: schema.staff.id }).from(schema.staff).where(eq(schema.staff.id, input.staffId));
       if (!member) throw new ORPCError("NOT_FOUND", { message: "Funcionário não encontrado." });
-      // valida tudo ANTES de apagar, para um erro não deixar o funcionário sem horário
-      if (!input.useShopHours && input.days) {
+      const remove = db.delete(schema.businessHours).where(eq(schema.businessHours.staffId, input.staffId));
+      if (input.useShopHours) {
+        await remove;
+      } else {
+        if (!input.days || new Set(input.days.map(day => day.dayOfWeek)).size !== 7) {
+          throw new ORPCError("BAD_REQUEST", { message: "Preencha os sete dias do horário próprio." });
+        }
         for (const day of input.days) {
           if (day.isOpen) assertRange(day.openTime, day.closeTime);
         }
-      }
-      await db.delete(schema.businessHours).where(eq(schema.businessHours.staffId, input.staffId));
-      if (!input.useShopHours && input.days) {
-        await db
-          .insert(schema.businessHours)
-          .values(input.days.map((day) => ({ ...day, staffId: input.staffId })));
+        const insert = db.insert(schema.businessHours).values(input.days.map((day) => ({
+          ...day, staffId: input.staffId, slotStepMin: input.slotStepMin ?? null,
+        })));
+        await db.batch([remove, insert]);
       }
       return { ok: true };
     }),

@@ -2,8 +2,9 @@ import { ORPCError } from "@orpc/server";
 import { and, asc, eq, gte, inArray, lte } from "drizzle-orm";
 import * as schema from "../database/schema";
 import { db } from "./db";
-import { getShopHours, getSettings } from "./shop";
+import { getShopHours, getSettings, resolveDayHours } from "./shop";
 import { addDays, buildSlots, dayOfWeekOf, daysBetween, nowInTimezone, toMinutes, type DayHours } from "./time";
+import { isManager, visibleStaff } from "./roles";
 
 /** One database range read for the calendar; permission scope enforced server-side. */
 export async function loadCalendar(input: { from: string; to: string; staffId: number | null }, member: { id: number; role: string }) {
@@ -13,8 +14,8 @@ export async function loadCalendar(input: { from: string; to: string; staffId: n
   }
   const settings = await getSettings();
   const now = nowInTimezone(settings.timezone);
-  const target = member.role === "owner" ? input.staffId : member.id;
-  const allStaff = await db.select().from(schema.staff).where(eq(schema.staff.active, true)).orderBy(asc(schema.staff.id));
+  const target = isManager(member.role) ? input.staffId : member.id;
+  const allStaff = await db.select().from(schema.staff).where(and(eq(schema.staff.active, true), visibleStaff)).orderBy(asc(schema.staff.id));
   const scope = target ? allStaff.filter(b => b.id === target) : allStaff;
   const barbers = scope.map(b => ({ id: b.id, name: b.name, photoUrl: b.photoUrl, role: b.role }));
   const rows = scope.length ? await db.select().from(schema.appointments).where(and(
@@ -31,12 +32,8 @@ export async function loadCalendar(input: { from: string; to: string; staffId: n
     .where(inArray(schema.businessHours.staffId, scope.map(b => b.id))) : [];
   const effectiveHours = new Map<string, DayHours>();
   for (const barber of scope) for (let weekday = 0; weekday < 7; weekday++) {
-    const row = ownHours.find(h => h.staffId === barber.id && h.dayOfWeek === weekday)
-      ?? shopHours.find(h => h.dayOfWeek === weekday);
-    effectiveHours.set(`${barber.id}:${weekday}`, {
-      isOpen: row?.isOpen ?? false, openTime: row?.openTime ?? "09:00", closeTime: row?.closeTime ?? "19:00",
-      breakStart: row?.breakStart ?? null, breakEnd: row?.breakEnd ?? null,
-    });
+    const own = ownHours.find(h => h.staffId === barber.id && h.dayOfWeek === weekday);
+    effectiveHours.set(`${barber.id}:${weekday}`, resolveDayHours(shopHours.find(h => h.dayOfWeek === weekday), own));
   }
   const days = Array.from({ length: length + 1 }, (_, index) => {
     const date = addDays(input.from, index);
@@ -51,7 +48,8 @@ export async function loadCalendar(input: { from: string; to: string; staffId: n
         stepMin: settings.slotStepMin, now: { date: now.date, minutes: now.minutes }, minLeadMin: 0 });
       return { barber: barbers.find(b => b.id === barber.id)!, hours, appointments, freeSlots };
     });
-    return { date, agenda };
+    const shopDay = shopHours.find(h => h.dayOfWeek === dayOfWeekOf(date));
+    return { date, agenda, shopClosed: !shopDay?.isOpen };
   });
   return { days, barbers, now, settings };
 }

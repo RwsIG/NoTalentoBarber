@@ -19,7 +19,7 @@ export default function LoginPage() {
   const [password, setPassword] = useState("");
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
-  const [shopName, setShopName] = useState("Barbearia Alerhand");
+  const [shopName, setShopName] = useState("No Talento");
   const [setupToken, setSetupToken] = useState("");
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
@@ -36,15 +36,15 @@ export default function LoginPage() {
       const result = await authClient.signIn.email({ email: email.trim(), password });
       if (result.error) {
         throw new Error(
-          result.error.code === "TOO_MANY_ATTEMPTS"
-            ? (result.error.message ?? "Muitas tentativas erradas. Aguarde 15 minutos.")
+          result.error.status === 429 || result.error.code === "TOO_MANY_ATTEMPTS"
+            ? "Muitas tentativas de login. Aguarde 15 minutos e tente de novo."
             : "E-mail ou senha inválidos. Confira as letras maiúsculas e minúsculas do e-mail.",
         );
       }
       await queryClient.cancelQueries();
       queryClient.clear();
       const me = await client.staff.me();
-      if (me.role !== role) {
+      if (me.role !== "admin" && me.role !== role) {
         await signOut();
         throw new Error(
           me.role === "owner"
@@ -74,7 +74,7 @@ export default function LoginPage() {
     setPending(true);
     try {
       await setup.mutateAsync({
-        shopName: shopName.trim() || "Barbearia Alerhand",
+        shopName: shopName.trim() || "No Talento",
         name: name.trim(),
         email: email.trim(),
         phone,
@@ -99,7 +99,7 @@ export default function LoginPage() {
       <div className="relative hidden lg:block">
         <img
           src="/images/ambiente.jpg"
-          alt="Barbearia Alerhand"
+          alt="Ambiente da barbearia"
           className="size-full object-cover opacity-45"
         />
         <div className="absolute inset-0 bg-gradient-to-t from-ink via-ink/70 to-transparent" />
@@ -134,7 +134,7 @@ export default function LoginPage() {
                   label="Nome da barbearia"
                   value={shopName}
                   onChange={setShopName}
-                  placeholder="Barbearia Alerhand"
+                  placeholder="No Talento"
                 />
                 <Field id="name" label="Seu nome" value={name} onChange={setName} placeholder="Seu nome" />
                 <Field

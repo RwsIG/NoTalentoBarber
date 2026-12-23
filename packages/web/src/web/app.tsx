@@ -2,9 +2,11 @@ import { AgentFeedback } from "@runablehq/website-runtime";
 import { lazy, Suspense } from "react";
 import { Route, Switch } from "wouter";
 import { Provider } from "./components/provider";
+import { ShopTabIdentity } from "./components/site/shell";
 import Agendar from "./pages/agendar";
 import Index from "./pages/index";
 import MeuAgendamento from "./pages/meu-agendamento";
+import Privacidade from "./pages/privacidade";
 
 const Login = lazy(() => import("./pages/login"));
 
@@ -28,10 +30,12 @@ function PainelFallback() {
 function App() {
   return (
     <Provider>
+      <ShopTabIdentity />
       <Switch>
         <Route path="/" component={Index} />
         <Route path="/agendar" component={Agendar} />
         <Route path="/meu-agendamento" component={MeuAgendamento} />
+        <Route path="/privacidade" component={Privacidade} />
         <Route path="/login">
           <Suspense fallback={<PainelFallback />}>
             <Login />

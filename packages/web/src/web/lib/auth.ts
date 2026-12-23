@@ -1,23 +1,6 @@
 import { createAuthClient } from "better-auth/react";
 
-const TOKEN_KEY = "alerhand.auth-token";
-
-export function getAuthToken(): string {
-  try {
-    return localStorage.getItem(TOKEN_KEY) ?? "";
-  } catch {
-    return "";
-  }
-}
-
-function setAuthToken(token: string) {
-  try {
-    if (token) localStorage.setItem(TOKEN_KEY, token);
-    else localStorage.removeItem(TOKEN_KEY);
-  } catch {
-    /* localStorage bloqueado (iframe) — a sessão segue via cookie */
-  }
-}
+import { getAuthToken, setAuthToken } from "./session-token";
 
 /**
  * Auth só para a equipe (e-mail e senha). Guardamos o bearer token para que o

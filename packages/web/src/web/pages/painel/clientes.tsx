@@ -6,13 +6,15 @@ import {
   Phone,
   Scissors,
   Search,
+  Trash2,
   X,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useLocation } from "wouter";
 import { EmptyState, PainelLayout, PanelLoader } from "../../components/painel/layout";
 import { currency, dateBr } from "../../lib/format";
-import { useClientDetail, useClients } from "../../queries/clients";
+import { useAnonymizeClient, useClientDetail, useClients } from "../../queries/clients";
+import { errorMessage } from "../../lib/format";
 
 const STATUS_LABEL: Record<string, string> = {
   done: "Atendido",
@@ -46,16 +48,18 @@ export default function ClientesPage() {
       title="CLIENTES"
       subtitle="Quem já cortou aqui, o histórico de cada um e encaixe em dois toques."
     >
-      {(staff) => <ClientesContent role={staff.role} />}
+      {(staff) => <ClientesContent role={staff.role} isAdmin={staff.isAdmin} />}
     </PainelLayout>
   );
 }
 
-function ClientesContent({ role }: { role: "owner" | "barber" }) {
+function ClientesContent({ role, isAdmin }: { role: "owner" | "barber"; isAdmin: boolean }) {
   const [, navigate] = useLocation();
   const [query, setQuery] = useState("");
   const [barberFilter, setBarberFilter] = useState<number | null>(null);
   const [openPhone, setOpenPhone] = useState<string | null>(null);
+  const [toDelete, setToDelete] = useState<{ name: string; phone: string } | null>(null);
+  const [notice, setNotice] = useState("");
 
   const list = useClients({ query, staffId: barberFilter });
   const data = list.data;
@@ -113,6 +117,11 @@ function ClientesContent({ role }: { role: "owner" | "barber" }) {
         </p>
       </div>
 
+      {notice && (
+        <p className="rounded-md border border-leaf/40 bg-leaf/10 px-4 py-3 text-sm text-leaf" role="status">
+          {notice}
+        </p>
+      )}
       {list.isLoading ? (
         <PanelLoader label="Carregando clientes..." />
       ) : (data?.clients.length ?? 0) === 0 ? (
@@ -130,7 +139,7 @@ function ClientesContent({ role }: { role: "owner" | "barber" }) {
           </p>
           <div className="grid gap-3 lg:grid-cols-2">
             {(data?.clients ?? []).map((client) => (
-              <div key={client.key} className="card-base p-4">
+              <div key={client.key} className="card-base min-w-0 p-4">
                 <div className="flex items-start justify-between gap-3">
                   <button
                     type="button"
@@ -199,7 +208,7 @@ function ClientesContent({ role }: { role: "owner" | "barber" }) {
                   </p>
                 )}
 
-                <div className="mt-3 flex items-center justify-between gap-3 border-t border-border pt-3">
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-t border-border pt-3">
                   <p className="text-xs text-ash">
                     {client.nextDate ? (
                       <>
@@ -214,7 +223,21 @@ function ClientesContent({ role }: { role: "owner" | "barber" }) {
                       </>
                     )}
                   </p>
-                  <div className="flex gap-2">
+                  <div className="ml-auto flex gap-2">
+                    {isAdmin && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setNotice("");
+                          setToDelete({ name: client.name, phone: client.phone });
+                        }}
+                        className="btn-ghost h-9 px-2.5 text-xs hover:text-rust"
+                        aria-label={`Apagar dados de ${client.name}`}
+                        title="Apagar dados (LGPD)"
+                      >
+                        <Trash2 className="size-3.5" />
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => setOpenPhone(client.phone)}
@@ -235,6 +258,17 @@ function ClientesContent({ role }: { role: "owner" | "barber" }) {
             ))}
           </div>
         </>
+      )}
+
+      {toDelete && (
+        <ConfirmForget
+          client={toDelete}
+          onClose={() => setToDelete(null)}
+          onDone={() => {
+            setToDelete(null);
+            setNotice("Dados do cliente apagados.");
+          }}
+        />
       )}
 
       {openPhone && (
@@ -419,10 +453,145 @@ function HistoryModal({
                 <MessageCircle className="size-4" /> Abrir WhatsApp
               </a>
             </div>
+
+            {role === "owner" && <ForgetClient phone={data.phone} onDone={onClose} />}
           </>
         )}
       </div>
     </div>
+  );
+}
+
+/** LGPD: o proprietário apaga os dados pessoais do cliente a pedido dele. */
+function ForgetClient({ phone, onDone }: { phone: string; onDone: () => void }) {
+  const anonymize = useAnonymizeClient();
+  const [open, setOpen] = useState(false);
+  const [typed, setTyped] = useState("");
+  const [error, setError] = useState("");
+
+  if (!open) {
+    return (
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        className="mt-6 w-full text-center text-xs text-ash underline underline-offset-4 hover:text-rust"
+      >
+        O cliente pediu para apagar os dados dele (LGPD)
+      </button>
+    );
+  }
+
+  async function run() {
+    setError("");
+    try {
+      await anonymize.mutateAsync({ phone, confirm: "APAGAR" });
+      onDone();
+    } catch (err) {
+      setError(errorMessage(err));
+    }
+  }
+
+  return (
+    <div className="mt-6 rounded-md border border-rust/40 bg-rust/10 p-4 text-sm text-ash">
+      <p className="font-semibold text-bone">Apagar dados pessoais deste cliente</p>
+      <p className="mt-1 text-xs leading-relaxed">
+        O nome, o WhatsApp e as observações somem de todos os agendamentos. Fica só o registro
+        anônimo (data, serviço e valor) para o financeiro. Horários futuros dele serão cancelados.
+        Não tem como desfazer. Digite <strong className="text-bone">APAGAR</strong> para confirmar.
+      </p>
+      <input
+        className="field mt-3"
+        value={typed}
+        onChange={(event) => setTyped(event.target.value.toUpperCase())}
+        placeholder="APAGAR"
+        aria-label="Digite APAGAR para confirmar"
+      />
+      {error && <p className="mt-2 text-xs text-rust">{error}</p>}
+      <div className="mt-3 flex gap-2">
+        <button type="button" onClick={() => setOpen(false)} className="btn-ghost flex-1">
+          Voltar
+        </button>
+        <button
+          type="button"
+          disabled={typed !== "APAGAR" || anonymize.isPending}
+          onClick={run}
+          className="btn-danger flex-1 disabled:opacity-40"
+        >
+          {anonymize.isPending ? "Apagando..." : "Apagar dados"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** Confirmação rápida sem abrir o histórico do cliente. */
+function ConfirmForget({
+  client,
+  onClose,
+  onDone,
+}: {
+  client: { name: string; phone: string };
+  onClose: () => void;
+  onDone: () => void;
+}) {
+  const anonymize = useAnonymizeClient();
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    dialog?.showModal();
+    return () => dialog?.close();
+  }, []);
+
+  async function run() {
+    setError("");
+    try {
+      await anonymize.mutateAsync({ phone: client.phone, confirm: "APAGAR" });
+      onDone();
+    } catch (err) {
+      setError(errorMessage(err));
+    }
+  }
+
+  return (
+    <dialog
+      ref={dialogRef}
+      aria-labelledby="forget-title"
+      onCancel={(event) => {
+        event.preventDefault();
+        if (!anonymize.isPending) onClose();
+      }}
+      className="fixed inset-x-0 bottom-0 top-auto mx-auto mb-0 max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-t-xl border border-rust/40 bg-ink-2 p-5 text-bone backdrop:bg-black/70 sm:inset-y-0 sm:my-auto sm:w-[calc(100%-2rem)] sm:rounded-xl sm:p-6"
+    >
+      <div className="flex items-start gap-3">
+        <span className="grid size-10 shrink-0 place-items-center rounded-full bg-rust/15 text-rust">
+          <Trash2 className="size-5" />
+        </span>
+        <div className="min-w-0">
+          <h2 id="forget-title" className="font-display text-2xl">APAGAR DADOS?</h2>
+          <p className="mt-1 text-sm text-ash">Confirme se este é o cliente certo:</p>
+        </div>
+      </div>
+      <div className="mt-4 rounded-md border border-border bg-ink-3/40 p-3 text-sm">
+        <p className="break-words">{client.name}</p>
+        <p className="mt-1 text-ash">{client.phone}</p>
+      </div>
+      <p className="mt-3 text-xs leading-relaxed text-ash">
+        Nome, WhatsApp e observações somem de todos os agendamentos. O Financeiro mantém os
+        registros sem identificar o cliente. Horários futuros serão cancelados.{" "}
+        <strong className="text-rust">Não tem como desfazer.</strong>
+      </p>
+      {error && <p className="mt-2 text-xs text-rust" role="alert">{error}</p>}
+      <div className="mt-4 flex gap-2">
+        <button type="button" autoFocus onClick={onClose} className="btn-ghost flex-1" disabled={anonymize.isPending}>
+          Voltar
+        </button>
+        <button type="button" onClick={run} disabled={anonymize.isPending} className="btn-danger flex-1 disabled:opacity-40">
+          {anonymize.isPending ? "Apagando..." : "Sim, apagar"}
+        </button>
+      </div>
+    </dialog>
   );
 }
 

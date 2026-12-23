@@ -132,16 +132,11 @@ inner.all("/api/auth/sign-up/*", (c) =>
   c.json({ message: "Cadastro desativado.", code: "SIGN_UP_DISABLED" }, 403),
 );
 
-// Rotas do Better Auth que o site não usa e que ampliam a superfície de ataque.
-const UNUSED_AUTH = /\/(change-email|delete-user|update-user|link-social|unlink-account|list-accounts|reset-password|forget-password|request-password-reset|verify-email|send-verification-email)(\/|$)/i;
-inner.use("/api/auth/*", async (c, next) => {
-  if (UNUSED_AUTH.test(c.req.path)) {
-    return c.json({ message: "Indisponível.", code: "DISABLED" }, 404);
-  }
-  return next();
-});
-
-inner.on(["GET", "POST"], "/api/auth/*", async (c) => auth.handler(await authRequest(c.req.raw)));
+// Além do login acima, o painel só consulta a sessão e faz logout.
+// Novas rotas da biblioteca não passam a ficar públicas automaticamente.
+inner.on(["GET", "POST"], "/api/auth/get-session", async (c) => auth.handler(await authRequest(c.req.raw)));
+inner.post("/api/auth/sign-out", async (c) => auth.handler(await authRequest(c.req.raw)));
+inner.all("/api/auth/*", (c) => c.json({ message: "Indisponível.", code: "DISABLED" }, 404));
 
 /** Só estas pastas são públicas. A galeria (galeria/) e qualquer outra chave ficam privadas. */
 const PUBLIC_MEDIA = /^(equipe|logo|site)\/[\w.\-]+$/;

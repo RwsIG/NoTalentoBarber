@@ -14,6 +14,10 @@ export function useMe(enabled: boolean, userId?: string) {
   return useQuery({ ...options, queryKey: [...options.queryKey, userId ?? "anonymous"] });
 }
 
+export function useChangeOwnPassword() {
+  return useMutation(orpc.staff.changeOwnPassword.mutationOptions({ gcTime: 0, retry: false }));
+}
+
 export function useStaffList() {
   return useQuery(orpc.staff.list.queryOptions({ retry: false, staleTime: 30_000 }));
 }

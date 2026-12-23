@@ -10,7 +10,7 @@ Este pacote publica o frontend React e a API Hono em Netlify Functions (Node 22)
 | Storage S3 atual: fotos, logo, galeria | — |
 | Better Auth (login) | — |
 
-Não há migração de dados. Nada do Turso nem das fotos vai para o Firebase.
+Nada do Turso nem das fotos vai para o Firebase. A grade individual acrescenta apenas uma coluna opcional no Turso (veja a seção 7).
 
 **O ZIP é para extrair e versionar no GitHub. Não arraste o ZIP nem a pasta `dist` no Netlify Drop:** isso publica só arquivos estáticos, sem a API.
 
@@ -136,7 +136,7 @@ As travas de horário só funcionam se **todos** os servidores que aceitam reser
 - Depois deste deploy, o site Netlify antigo (Redis) deixa de existir — o novo deploy o substitui.
 - Se outro servidor (por exemplo, o preview da Runable ou uma instalação própria) usa o mesmo Turso e aceita reservas, configure nele as mesmas variáveis do Firebase **ou** pare de usá-lo para reservas durante a troca. Servidor sem Firebase usa trava em memória, que não enxerga as reservas da Netlify.
 - A conta Upstash pode ser apagada depois que o deploy Firebase estiver funcionando. Nenhum dado de agenda está nela.
-- Não rode `db:push` no banco real sem revisão; nenhuma migração é necessária.
+- Antes de publicar a versão com grade individual, faça backup e aplique uma única vez `tooling/migrations/2026-12-staff-slot-step.sql` no banco correspondente. Verifique a coluna com `PRAGMA table_info(business_hours);`. Horários existentes mantêm o padrão da loja (`NULL`). Não rode `db:push` no banco real sem revisão.
 
 ## 8. Custos e cotas — leia antes
 
@@ -155,7 +155,7 @@ Se você ativar o **Blaze** para ganhar margem, o uso acima da cota passa a ser 
 ## Testes realizados e limites
 
 - Build do monorepo e `build:netlify` aprovados; typecheck estrito do adaptador.
-- Empacotamento pela ferramenta oficial `@netlify/zip-it-and-ship-it`: `api` com rotas `/api` e `/api/*`, `firestore-cleanup` com agenda `@daily`, ambos em `nodejs22.x`.
+- No teste original, a ferramenta oficial `@netlify/zip-it-and-ship-it` confirmou `api` com rotas `/api` e `/api/*` e `firestore-cleanup` com agenda `@daily`, ambos em `nodejs22.x`. O projeto não instala mais essa ferramenta auxiliar: `build:netlify` usa esbuild e o empacotamento da plataforma Netlify não mudou.
 - 37 verificações do módulo Firestore contra o **emulador oficial do Firestore**: janela deslizante com 30 tentativas simultâneas (exatamente 10 aceitas), trava exclusiva entre pedidos concorrentes, retomada de trava vencida, dono atrasado não apaga trava alheia, limpeza limitada, token OAuth assinado (RS256) e reutilizado, cota esgotada / queda de rede / chave inválida / variável ausente falhando fechado sem expor detalhes.
 - 32 verificações do bundle Netlify em três processos Node 22 com o emulador e SQLite isolado: login e sessões entre instâncias, permissões, foto sem logout, disputa de horário (só uma reserva vendida), cotas de login compartilhadas, IP falsificado ignorado, documentos só com hashes, sem travas esquecidas, preview bloqueado, função de limpeza, cota esgotada e queda do Firestore.
 - 74 verificações de regressão da API no servidor Bun (modo memória) em banco isolado; contagens do banco real conferidas sem alteração.

@@ -1,5 +1,5 @@
 import { ORPCError } from "@orpc/server";
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, gt } from "drizzle-orm";
 import { z } from "zod";
 import { base } from "../__core/app";
 import { auth } from "../auth";
@@ -12,6 +12,7 @@ import { staffOnly, ownerOnly } from "../middleware/auth";
 import { clientIp, hit } from "../lib/rate-limit";
 import { imagePathSchema, passwordSchema, withLock } from "../lib/security";
 import { timingSafeEqual } from "node:crypto";
+import { isHiddenRole, isManager, visibleStaff } from "../lib/roles";
 
 const DEFAULT_SERVICES = [
   { name: "Corte máquina e tesoura", description: "Corte completo finalizado", priceCents: 4000, durationMin: 40, sortOrder: 1 },
@@ -154,7 +155,7 @@ export const staff = {
   setupOwner: base
     .input(
       z.object({
-        shopName: z.string().min(1).max(80).default("Barbearia Alerhand"),
+        shopName: z.string().min(1).max(80).default("No Talento"),
         name: z.string().min(1, "Informe seu nome").max(80),
         email: emailSchema,
         phone: z.string().max(20).default(""),
@@ -196,7 +197,7 @@ export const staff = {
         role: schema.staff.role,
       })
       .from(schema.staff)
-      .where(eq(schema.staff.active, true))
+      .where(and(eq(schema.staff.active, true), visibleStaff))
       .orderBy(asc(schema.staff.id));
     return rows;
   }),
@@ -204,8 +205,67 @@ export const staff = {
   /** Quem está logado (com papel). */
   me: staffOnly.handler(({ context }) => context.staff),
 
+  /** O ADM só pode alterar a senha da própria sessão. */
+  changeOwnPassword: staffOnly
+    .input(z.object({
+      currentPassword: z.string().min(1, "Informe a senha atual.").max(128),
+      newPassword: passwordSchema,
+      confirmation: z.string().max(128),
+    }).strict())
+    .handler(async ({ input, context }) => {
+      if (!isHiddenRole(context.staff.role)) {
+        throw new ORPCError("FORBIDDEN", { message: "Opção disponível apenas para o ADM." });
+      }
+      if (input.newPassword !== input.confirmation) {
+        throw new ORPCError("BAD_REQUEST", { message: "A confirmação não coincide com a nova senha." });
+      }
+      if (input.currentPassword === input.newPassword) {
+        throw new ORPCError("BAD_REQUEST", { message: "Escolha uma senha diferente da atual." });
+      }
+      const { id: userId, email } = context.user;
+      if (!(await hit(`staff:password:${userId}`, 5, 15 * 60 * 1000))) {
+        throw new ORPCError("TOO_MANY_REQUESTS", { message: "Muitas tentativas. Aguarde 15 minutos e tente de novo." });
+      }
+      const { password } = await auth.$context;
+      const [credential] = await db.select({ id: schema.account.id, hash: schema.account.password })
+        .from(schema.account)
+        .where(and(eq(schema.account.userId, userId), eq(schema.account.providerId, "credential")))
+        .limit(1);
+      if (!credential?.hash || !(await password.verify({ hash: credential.hash, password: input.currentPassword }))) {
+        throw new ORPCError("BAD_REQUEST", { message: "Senha atual incorreta." });
+      }
+      const oldHash = credential.hash;
+      const newHash = await password.hash(input.newPassword);
+
+      // Usa a mesma trava por e-mail do login para não criar uma sessão com a senha antiga
+      // em paralelo. Senha e sessões mudam juntas, ou nenhuma delas muda.
+      await withLock(`login:email:${email.toLowerCase()}`, () => db.transaction(async (tx) => {
+        const [activeSession] = await tx.select({ id: schema.session.id })
+          .from(schema.session)
+          .innerJoin(schema.staff, eq(schema.staff.userId, schema.session.userId))
+          .where(and(
+            eq(schema.session.id, context.sessionId),
+            eq(schema.session.userId, userId),
+            gt(schema.session.expiresAt, new Date()),
+            eq(schema.staff.role, "admin"),
+            eq(schema.staff.active, true),
+          ));
+        if (!activeSession) {
+          throw new ORPCError("UNAUTHORIZED", { message: "Sua sessão expirou. Entre novamente." });
+        }
+        const [changed] = await tx.update(schema.account).set({ password: newHash })
+          .where(and(eq(schema.account.id, credential.id), eq(schema.account.password, oldHash)))
+          .returning({ id: schema.account.id });
+        if (!changed) {
+          throw new ORPCError("CONFLICT", { message: "A senha mudou desde o início da operação. Entre novamente." });
+        }
+        await tx.delete(schema.session).where(eq(schema.session.userId, userId));
+      }));
+      return { ok: true };
+    }),
+
   list: staffOnly.handler(async ({ context }) => {
-    const isOwner = context.staff.role === "owner";
+    const isOwner = isManager(context.staff.role);
     const rows = await db
       .select({
         id: schema.staff.id,
@@ -223,6 +283,7 @@ export const staff = {
       })
       .from(schema.staff)
       .leftJoin(schema.user, eq(schema.user.id, schema.staff.userId))
+      .where(visibleStaff)
       .orderBy(asc(schema.staff.id));
     // barbeiro não vê e-mail, comissão nem ids internos dos colegas
     return rows.map((row) =>
@@ -304,7 +365,7 @@ export const staff = {
         throw new ORPCError("BAD_REQUEST", { message: "Você não pode tirar o seu próprio cargo de proprietário." });
       }
       const [member] = await db.select().from(schema.staff).where(eq(schema.staff.id, id));
-      if (!member) throw new ORPCError("NOT_FOUND", { message: "Funcionário não encontrado." });
+      if (!member || isHiddenRole(member.role)) throw new ORPCError("NOT_FOUND", { message: "Funcionário não encontrado." });
 
       const emailChanged = Boolean(email && email !== member.emailLabel);
       if (email && emailChanged) {
@@ -380,7 +441,7 @@ export const staff = {
       throw new ORPCError("BAD_REQUEST", { message: "Você não pode remover a si mesmo." });
     }
     const [member] = await db.select().from(schema.staff).where(eq(schema.staff.id, input.id));
-    if (!member) throw new ORPCError("NOT_FOUND", { message: "Funcionário não encontrado." });
+    if (!member || isHiddenRole(member.role)) throw new ORPCError("NOT_FOUND", { message: "Funcionário não encontrado." });
     await db.delete(schema.businessHours).where(eq(schema.businessHours.staffId, input.id));
     await db.delete(schema.staff).where(eq(schema.staff.id, input.id));
     await db.delete(schema.session).where(eq(schema.session.userId, member.userId));

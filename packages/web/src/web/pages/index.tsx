@@ -1,7 +1,8 @@
 import { CalendarCheck, Clock, Instagram, MapPin, MessageCircle, Scissors, Star, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "wouter";
-import { Loader, SiteFooter, SiteHeader } from "../components/site/shell";
+import { Loader, mapsUrl, SiteFooter, SiteHeader } from "../components/site/shell";
+import { cachedShopName } from "../lib/shop-name";
 import { currency, durationLabel, WEEKDAYS } from "../lib/format";
 import { useActiveServices } from "../queries/services";
 import { useShopInfo } from "../queries/shop";
@@ -154,12 +155,15 @@ export default function IndexPage() {
       {/* HERO */}
       <section className="relative overflow-hidden">
         <div className="absolute inset-0">
-          <img
-            src={settings?.heroPhotoUrl || "/images/hero.jpg"}
-            alt=""
-            aria-hidden="true"
-            className="size-full object-cover opacity-35 grayscale"
-          />
+          <picture>
+            {!settings?.heroPhotoUrl && <source media="(min-width: 768px)" srcSet="/images/hero-1440.webp" />}
+            <img
+              src={settings?.heroPhotoUrl || "/images/hero-768.webp"}
+              fetchPriority="high"
+              alt=""
+              className="size-full object-cover opacity-35 grayscale"
+            />
+          </picture>
           <div className="absolute inset-0 bg-gradient-to-t from-ink via-ink/92 to-ink/70" />
           <div className="absolute inset-x-0 bottom-0 h-px rule-gold" />
         </div>
@@ -173,7 +177,7 @@ export default function IndexPage() {
               <span className="text-gilded">HORA MARCADA.</span>
             </h1>
             <p className="mt-6 max-w-lg text-[15px] leading-relaxed text-ash">
-              A {settings?.shopName ?? "Barbearia Alerhand"} trabalha com agenda aberta no site:
+              A {settings?.shopName || cachedShopName()} trabalha com agenda aberta no site:
               escolha o serviço, o barbeiro e o horário. Sem fila, sem cadastro, confirmação
               direto no seu WhatsApp.
             </p>
@@ -195,9 +199,15 @@ export default function IndexPage() {
                 <Clock className="size-4 text-gold" /> Horário garantido
               </span>
               {settings?.address && (
-                <span className="flex items-center gap-2">
+                <a
+                  href={mapsUrl(settings.address)}
+                  target="_blank"
+                  rel="noreferrer"
+                  title="Abrir no Google Maps"
+                  className="flex items-center gap-2 underline decoration-gold/40 underline-offset-4 transition hover:text-bone"
+                >
                   <MapPin className="size-4 text-gold" /> {settings.address}
-                </span>
+                </a>
               )}
             </div>
           </div>
@@ -205,7 +215,9 @@ export default function IndexPage() {
           <div className="relative hidden lg:block">
             <img
               src={heroPhoto}
-              alt="Corte na Barbearia Alerhand"
+              alt={`Corte na ${settings?.shopName || cachedShopName()}`}
+              loading="lazy"
+              decoding="async"
               className="aspect-[4/5] w-full rounded-lg border border-border object-cover shadow-2xl"
             />
             <div className="absolute -bottom-6 -left-8 w-52 rounded-lg border border-flame/30 bg-ink-2/95 p-4 backdrop-blur">
@@ -283,39 +295,39 @@ export default function IndexPage() {
 
       {/* EQUIPE */}
       <section id="equipe" className="scroll-mt-20 border-y border-border bg-ink-2/40">
-        <div className="mx-auto w-full max-w-6xl px-4 py-16 sm:px-6">
+        <div className="mx-auto w-full max-w-6xl px-4 py-10 sm:px-6 sm:py-14 lg:py-16">
           <p className="text-eyebrow">Quem cuida do seu visual</p>
           <h2 className="mt-2 text-4xl text-bone sm:text-5xl">NOSSA EQUIPE</h2>
 
           {barbers.isLoading ? (
             <Loader label="Carregando equipe..." />
           ) : barbers.data && barbers.data.length > 0 ? (
-            <div className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="mt-5 grid gap-2.5 sm:grid-cols-2 lg:mt-8 lg:grid-cols-3 lg:gap-4">
               {barbers.data.map((barber) => {
                 const handle = barber.instagram?.trim() ?? "";
                 const card = (
                   <>
-                    <div className="relative aspect-[4/3] w-full overflow-hidden bg-ink-3">
+                    <div className="relative size-16 shrink-0 overflow-hidden rounded-lg bg-ink-3 sm:size-[72px] lg:aspect-[4/3] lg:h-auto lg:w-full lg:rounded-none">
                       <img
                         src={barber.photoUrl || "/images/cadeira.jpg"}
-                        alt={barber.name}
+                        alt=""
                         loading="lazy"
                         className="size-full object-cover grayscale transition duration-500 group-hover:scale-[1.03] group-hover:grayscale-0"
                       />
                       {handle && (
-                        <span className="absolute right-3 top-3 flex items-center gap-1.5 rounded-full border border-white/15 bg-black/65 px-3 py-1.5 text-[11px] uppercase tracking-[0.14em] text-bone backdrop-blur">
+                        <span className="absolute right-3 top-3 hidden items-center gap-1.5 rounded-full border border-white/15 bg-black/65 px-3 py-1.5 text-[11px] uppercase tracking-[0.14em] text-bone backdrop-blur lg:flex">
                           <Instagram className="size-3.5 text-gold" /> @{handle}
                         </span>
                       )}
                     </div>
-                    <div className="p-5">
-                      <h3 className="text-xl text-bone">{barber.name}</h3>
-                      <p className="mt-1 text-xs uppercase tracking-[0.18em] text-flame">
+                    <div className="min-w-0 flex-1 lg:p-5">
+                      <h3 className="break-words text-lg leading-tight text-bone lg:text-xl">{barber.name}</h3>
+                      <p className="mt-0.5 text-[10px] uppercase tracking-[0.14em] text-flame lg:mt-1 lg:text-xs lg:tracking-[0.18em]">
                         {barber.role === "owner" ? "Proprietário" : "Barbeiro"}
                       </p>
-                      {barber.bio && <p className="mt-2 text-sm text-ash">{barber.bio}</p>}
+                      {barber.bio && <p className="mt-1 line-clamp-2 break-words text-xs text-ash lg:mt-2 lg:line-clamp-none lg:text-sm">{barber.bio}</p>}
                       {handle && (
-                        <p className="mt-3 flex items-center gap-1.5 text-xs text-gold">
+                        <p className="mt-1 flex items-center gap-1.5 text-xs text-gold lg:mt-3">
                           <Instagram className="size-3.5" /> Ver o Instagram
                         </p>
                       )}
@@ -331,12 +343,12 @@ export default function IndexPage() {
                     target="_blank"
                     rel="noopener noreferrer"
                     aria-label={`Abrir o Instagram de ${barber.name}`}
-                    className="card-base group block overflow-hidden transition hover:border-gold/45"
+                    className="card-base group flex items-center gap-3 overflow-hidden p-3 transition hover:border-gold/45 lg:block lg:p-0"
                   >
                     {card}
                   </a>
                 ) : (
-                  <div key={barber.id} className="card-base group overflow-hidden">
+                  <div key={barber.id} className="card-base group flex items-center gap-3 overflow-hidden p-3 lg:block lg:p-0">
                     {card}
                   </div>
                 );

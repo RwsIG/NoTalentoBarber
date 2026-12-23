@@ -10,6 +10,9 @@ export type DayHours = {
   closeTime: string;
   breakStart: string | null;
   breakEnd: string | null;
+  /** true quando a barbearia inteira está fechada nesse dia da semana. */
+  shopClosed?: boolean;
+  slotStepMin?: number | null;
 };
 
 export type Busy = { startTime: string; endTime: string };
@@ -125,7 +128,7 @@ export function buildSlots(options: {
 
   const open = toMinutes(hours.openTime);
   const close = toMinutes(hours.closeTime);
-  const step = Math.max(5, stepMin);
+  const step = Math.max(5, hours.slotStepMin ?? stepMin);
   const duration = Math.max(5, durationMin);
   const isToday = date === now.date;
   const earliest = isToday ? now.minutes + Math.max(0, minLeadMin) : 0;
