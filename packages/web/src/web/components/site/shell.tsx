@@ -214,9 +214,6 @@ export function SiteFooter({
               <Link to="/privacidade" className="transition hover:text-bone">
                 Privacidade e seus dados
               </Link>
-              <Link to="/login" className="transition hover:text-bone">
-                Área da equipe
-              </Link>
             </div>
           </div>
         </div>
