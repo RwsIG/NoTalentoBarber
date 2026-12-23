@@ -15,7 +15,7 @@ async function loadSettings() {
   return withLock("settings-init", async () => {
   const [existing] = await db.select().from(schema.settings).where(eq(schema.settings.id, 1));
   if (existing) return existing;
-  const [created] = await db.insert(schema.settings).values({ id: 1 }).returning();
+  const [created] = await db.insert(schema.settings).values({ id: 1, shopName: "No Talento" }).returning();
   return created;
   });
 }
@@ -60,32 +60,50 @@ async function loadShopHours() {
 }
 
 /**
- * Horário efetivo de um funcionário num dia: usa o horário próprio dele
- * quando existir, senão o da barbearia.
+ * Horário efetivo de um funcionário num dia. Se a barbearia estiver fechada
+ * nesse dia da semana, fica fechado para todos (mesmo quem tem horário próprio).
+ * Senão usa o horário próprio do funcionário quando existir, ou o da barbearia.
  */
 export async function getEffectiveDayHours(staffId: number, dayOfWeek: number): Promise<DayHours> {
+  const shop = await getShopHours();
   const [own] = await db
     .select()
     .from(schema.businessHours)
     .where(
       and(eq(schema.businessHours.staffId, staffId), eq(schema.businessHours.dayOfWeek, dayOfWeek)),
     );
-  if (own) {
+  return resolveDayHours(shop.find((h) => h.dayOfWeek === dayOfWeek), own);
+}
+
+type HoursRow = {
+  isOpen: boolean;
+  openTime: string;
+  closeTime: string;
+  breakStart: string | null;
+  breakEnd: string | null;
+  slotStepMin?: number | null;
+};
+
+/** Regra única: loja fechada vence; depois horário próprio; depois o da loja. */
+export function resolveDayHours(shopDay: HoursRow | undefined, own: HoursRow | undefined): DayHours {
+  if (!shopDay || !shopDay.isOpen) {
     return {
-      isOpen: own.isOpen,
-      openTime: own.openTime,
-      closeTime: own.closeTime,
-      breakStart: own.breakStart,
-      breakEnd: own.breakEnd,
+      isOpen: false,
+      openTime: shopDay?.openTime ?? "09:00",
+      closeTime: shopDay?.closeTime ?? "19:00",
+      breakStart: shopDay?.breakStart ?? null,
+      breakEnd: shopDay?.breakEnd ?? null,
+      shopClosed: true,
     };
   }
-  const shop = await getShopHours();
-  const day = shop.find((h) => h.dayOfWeek === dayOfWeek);
+  const row = own ?? shopDay;
   return {
-    isOpen: day?.isOpen ?? false,
-    openTime: day?.openTime ?? "09:00",
-    closeTime: day?.closeTime ?? "19:00",
-    breakStart: day?.breakStart ?? null,
-    breakEnd: day?.breakEnd ?? null,
+    isOpen: row.isOpen,
+    openTime: row.openTime,
+    closeTime: row.closeTime,
+    breakStart: row.breakStart,
+    breakEnd: row.breakEnd,
+    shopClosed: false,
+    slotStepMin: own?.slotStepMin ?? null,
   };
 }

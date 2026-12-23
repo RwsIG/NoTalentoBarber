@@ -208,3 +208,60 @@
 ::-webkit-scrollbar-thumb:hover {
   background: #56472a;
 }
+
+/* Faixa rolável sem barra visível (abas do painel no celular). */
+@utility no-scrollbar {
+  scrollbar-width: none;
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+/* No computador, ações normais no fluxo da página. */
+.site-header, .panel-header { padding-top: env(safe-area-inset-top); }
+.booking-actions { margin-top: 1.5rem; }
+.booking-mobile-total { display: none; }
+
+@media (width < 640px) and (pointer: coarse) {
+  .booking-actions {
+    position: fixed;
+    inset: auto 0 0;
+    z-index: 40;
+    margin: 0;
+    border-top: 1px solid var(--color-border);
+    background: var(--color-ink-2);
+    padding: 0.625rem 1rem max(0.625rem, env(safe-area-inset-bottom));
+  }
+  .booking-mobile-total { display: block; }
+  .booking-desktop-summary { display: none; }
+  .booking-footer { padding-bottom: calc(4.5rem + env(safe-area-inset-bottom)); }
+  body:has([data-booking-dock]) [data-preview-badge] {
+    top: calc(0.25rem + env(safe-area-inset-top));
+    bottom: auto;
+    left: 50%;
+    transform: translateX(-50%);
+  }
+}
+
+@media (width < 1024px) {
+  .panel-main { padding-bottom: calc(5rem + env(safe-area-inset-bottom)); }
+  .panel-tabbar { padding-bottom: max(0.375rem, env(safe-area-inset-bottom)); }
+  .panel-tab[aria-current="page"], .panel-tab[data-active="true"] {
+    background: color-mix(in srgb, var(--color-flame) 13%, transparent);
+    color: var(--color-flame);
+  }
+  body:has([data-panel-app]) [data-preview-badge] {
+    bottom: calc(4.05rem + env(safe-area-inset-bottom));
+    left: auto;
+    right: 0.5rem;
+  }
+}
+
+@media (width < 640px) {
+  .panel-screen :is(.card-base.p-5, .card-base.p-6, .card-base.p-4) {
+    padding: 0.875rem;
+    border-radius: 0.75rem;
+  }
+  .panel-screen :is(button.btn-primary, button.btn-ghost, button.btn-danger) { min-height: 2.75rem; }
+  .panel-screen :is(input, select, textarea).field { font-size: 1rem; min-width: 0; }
+}

@@ -6,6 +6,7 @@ import * as schema from "../database/schema";
 import { getSettings } from "../lib/shop";
 import { nowInTimezone } from "../lib/time";
 import { ownerOnly, staffOnly } from "../middleware/auth";
+import { isManager } from "../lib/roles";
 
 const dateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Data inválida");
 
@@ -28,7 +29,7 @@ export const finance = {
       }),
     )
     .handler(async ({ input, context }) => {
-      const isOwner = context.staff.role === "owner";
+      const isOwner = isManager(context.staff.role);
       const scopedStaffId = isOwner ? input.staffId : context.staff.id;
 
       const conditions = [
@@ -87,7 +88,7 @@ export const finance = {
          * Barbeiro removido do cadastro: não há mais percentual para aplicar, então
          * o movimento antigo conta inteiro como dinheiro da loja em vez de virar R$ 0.
          */
-        const paysCommission = barber ? role !== "owner" : false;
+        const paysCommission = barber ? !isManager(role) : false;
         const commissionPct = paysCommission ? (barber?.commissionPct ?? 0) : 0;
         const commissionCents = paysCommission ? Math.round((totalCents * commissionPct) / 100) : 0;
         return {

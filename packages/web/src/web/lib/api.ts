@@ -2,7 +2,7 @@ import { createORPCClient } from "@orpc/client";
 import { RPCLink } from "@orpc/client/fetch";
 import { createTanstackQueryUtils } from "@orpc/tanstack-query";
 import type { AppRouterClient } from "../../api";
-import { getAuthToken } from "./auth";
+import { getAuthToken } from "./session-token";
 
 const link = new RPCLink({
   url: `${window.location.origin}/api/rpc`,

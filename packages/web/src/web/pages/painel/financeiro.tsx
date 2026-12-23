@@ -165,7 +165,7 @@ function FinanceiroContent() {
                   <span className="w-20 shrink-0 text-ash">{dateBr(appointment.date)}</span>
                   <span className="w-14 shrink-0 text-ash">{appointment.startTime}</span>
                   <span className="min-w-0 flex-1 truncate text-bone">
-                    {appointment.customerName}
+                    {appointment.clientName}
                     <span className="text-ash">
                       {" · "}
                       {appointment.services.map((service) => service.name).join(", ")}
@@ -269,7 +269,34 @@ function FinanceiroContent() {
         {data.byDay.length === 0 ? (
           <EmptyState text="Nenhum movimento no período." />
         ) : (
-          <div className="mt-3 overflow-x-auto">
+          <>
+          {/* celular: um cartão por dia, sem espremer os valores */}
+          <ul className="mt-3 space-y-3 sm:hidden">
+            {data.byDay.map((day) => (
+              <li key={day.date} className="rounded-lg border border-border bg-ink-3/40 p-4">
+                <div className="flex items-baseline justify-between gap-3">
+                  <p className="text-bone">
+                    {dateBr(day.date)}{" "}
+                    <span className="text-ash">{WEEKDAYS_SHORT[weekdayOf(day.date)]}</span>
+                  </p>
+                  <p className="text-xs text-ash">
+                    {day.count} {day.count === 1 ? "corte" : "cortes"}
+                  </p>
+                </div>
+                <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
+                  <MoneyRow label="Receita" value={currency(day.revenueCents)} className="text-bone" />
+                  <MoneyRow label="Entra na loja" value={currency(day.shopIncomeCents)} className="text-flame" />
+                  <MoneyRow label="Gastos" value={currency(day.expensesCents)} className="text-ash" />
+                  <MoneyRow
+                    label="Lucro da loja"
+                    value={currency(day.resultCents)}
+                    className={`font-medium ${day.resultCents >= 0 ? "text-leaf" : "text-rust"}`}
+                  />
+                </dl>
+              </li>
+            ))}
+          </ul>
+          <div className="mt-3 hidden overflow-x-auto sm:block">
             <table className="w-full text-sm">
               <thead>
                 <tr className="text-left text-xs uppercase tracking-[0.14em] text-ash">
@@ -304,6 +331,7 @@ function FinanceiroContent() {
               </tbody>
             </table>
           </div>
+          </>
         )}
       </section>
 
@@ -313,7 +341,31 @@ function FinanceiroContent() {
           {data.byBarber.length === 0 ? (
             <EmptyState text="Sem dados no período." />
           ) : (
-            <div className="mt-3 overflow-x-auto">
+            <div className="mt-3">
+              <ul className="space-y-3 sm:hidden">
+                {data.byBarber.map((barber) => (
+                  <li key={barber.staffId} className="rounded-lg border border-border bg-ink-3/40 p-4">
+                    <div className="flex items-baseline justify-between gap-3">
+                      <p className="truncate text-bone">{barber.name}</p>
+                      <p className="shrink-0 text-xs text-ash">{barber.count}x</p>
+                    </div>
+                    <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
+                      <MoneyRow label="Receita" value={currency(barber.revenueCents)} className="font-medium text-flame" />
+                      <MoneyRow
+                        label="Comissão p/ loja"
+                        value={barber.paysCommission ? `${currency(barber.commissionCents)} (${barber.commissionPct}%)` : "— dono"}
+                        className={barber.paysCommission ? "text-gold" : "text-ash"}
+                      />
+                      <MoneyRow
+                        label="Fica com ele"
+                        value={barber.paysCommission ? currency(barber.netCents) : "—"}
+                        className="text-bone"
+                      />
+                    </dl>
+                  </li>
+                ))}
+              </ul>
+              <div className="hidden overflow-x-auto sm:block">
               <table className="w-full text-sm">
                 <thead>
                   <tr className="text-left text-xs uppercase tracking-[0.14em] text-ash">
@@ -349,6 +401,7 @@ function FinanceiroContent() {
                   ))}
                 </tbody>
               </table>
+              </div>
               <div className="mt-3 space-y-1 text-xs text-ash">
                 <p>
                   Comissões que a loja recebe:{" "}
@@ -401,6 +454,15 @@ function FinanceiroContent() {
       </div>
 
       <Expenses expenses={data.expenses} today={today} />
+    </div>
+  );
+}
+
+function MoneyRow({ label, value, className }: { label: string; value: string; className?: string }) {
+  return (
+    <div className="min-w-0">
+      <dt className="text-[10px] font-semibold uppercase tracking-[0.14em] text-ash">{label}</dt>
+      <dd className={`mt-0.5 whitespace-nowrap ${className ?? ""}`}>{value}</dd>
     </div>
   );
 }

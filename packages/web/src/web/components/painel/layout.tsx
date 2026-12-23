@@ -3,6 +3,7 @@ import {
   ChevronLeft,
   Clock3,
   Images,
+  KeyRound,
   LogOut,
   Menu,
   Scissors,
@@ -17,6 +18,8 @@ import { Link, useLocation } from "wouter";
 import { authClient, signOut } from "../../lib/auth";
 import { useMe } from "../../queries/staff";
 import { Logo } from "../site/shell";
+import { useToast } from "../ui/toast";
+import { PasswordDialog } from "./password-dialog";
 
 const NAV = [
   { href: "/painel/agenda", label: "Agenda", icon: CalendarDays, ownerOnly: false },
@@ -36,12 +39,14 @@ export function PainelLayout({
 }: {
   title: string;
   subtitle?: string;
-  children: (staff: { id: number; name: string; role: "owner" | "barber" }) => React.ReactNode;
+  children: (staff: { id: number; name: string; role: "owner" | "barber"; isAdmin: boolean }) => React.ReactNode;
 }) {
   const session = authClient.useSession();
   const queryClient = useQueryClient();
   const [location, navigate] = useLocation();
   const [open, setOpen] = useState(false);
+  const [passwordOpen, setPasswordOpen] = useState(false);
+  const toast = useToast();
   const me = useMe(Boolean(session.data?.user), session.data?.user.id);
   const denied = me.isError && ["UNAUTHORIZED", "FORBIDDEN"].includes((me.error as { code?: string } | null)?.code ?? "");
 
@@ -81,9 +86,15 @@ export function PainelLayout({
     </div></div>;
   }
 
-  const staff = me.data;
-  if (!staff) return null;
-  const links = NAV.filter((item) => !item.ownerOnly || staff.role === "owner");
+  const member = me.data;
+  if (!member) return null;
+  // A conta oculta de administrador enxerga e pode tudo o que o proprietário pode.
+  const isManager = member.role === "owner" || member.role === "admin";
+  const staff = { ...member, isAdmin: member.role === "admin", role: (isManager ? "owner" : "barber") as "owner" | "barber" };
+  const roleLabel = member.role === "admin" ? "Administrador" : member.role === "owner" ? "Proprietário" : "Barbeiro";
+  const links = NAV.filter((item) => !item.ownerOnly || isManager);
+  const shortcuts = links.slice(0, 3);
+  const moreActive = links.slice(3).some(item => item.href === location);
 
   async function logout() {
     await signOut();
@@ -93,7 +104,7 @@ export function PainelLayout({
   }
 
   return (
-    <div className="min-h-screen lg:grid lg:grid-cols-[248px_1fr]">
+    <div data-panel-app className="min-h-screen lg:grid lg:grid-cols-[248px_1fr]">
       {/* sidebar desktop */}
       <aside className="hidden border-r border-border bg-ink-2/50 lg:flex lg:flex-col">
         <div className="border-b border-border px-5 py-4">
@@ -122,7 +133,7 @@ export function PainelLayout({
           <div className="px-3 py-2">
             <p className="truncate text-sm font-medium text-bone">{staff.name}</p>
             <p className="text-[10px] uppercase tracking-[0.18em] text-flame">
-              {staff.role === "owner" ? "Proprietário" : "Barbeiro"}
+              {roleLabel}
             </p>
           </div>
           <Link
@@ -131,6 +142,12 @@ export function PainelLayout({
           >
             <ChevronLeft className="size-4" /> Ver o site
           </Link>
+          {staff.isAdmin && (
+            <button type="button" onClick={() => setPasswordOpen(true)} aria-haspopup="dialog"
+              className="flex w-full items-center gap-3 rounded-md px-3 py-2.5 text-sm text-ash transition hover:bg-ink-3 hover:text-bone">
+              <KeyRound className="size-4" aria-hidden="true" /> Alterar senha
+            </button>
+          )}
           <button
             type="button"
             onClick={logout}
@@ -142,64 +159,100 @@ export function PainelLayout({
       </aside>
 
       <div className="min-w-0">
-        {/* topbar mobile */}
-        <header className="sticky top-0 z-40 flex items-center justify-between border-b border-border bg-ink/90 px-4 py-3 backdrop-blur lg:hidden">
-          <Logo />
-          <button
-            type="button"
-            onClick={() => setOpen((v) => !v)}
-            className="grid size-10 place-items-center rounded-md border border-border text-bone"
-            aria-label="Menu do painel"
-          >
-            {open ? <X className="size-5" /> : <Menu className="size-5" />}
-          </button>
+        {/* topo mobile fixo: o menu abre pelo botão e acompanha a rolagem */}
+        <header className="panel-header sticky top-0 z-40 border-b border-border bg-ink/95 backdrop-blur lg:hidden">
+          <div className="flex items-center justify-between px-4 py-2.5">
+            <Logo />
+            <button
+              type="button"
+              onClick={() => setOpen((v) => !v)}
+              className="grid size-11 place-items-center rounded-xl border border-border bg-ink-2 text-bone"
+              aria-label="Menu do painel"
+              aria-expanded={open}
+              aria-controls="mobile-panel-menu"
+            >
+              {open ? <X className="size-5" /> : <Menu className="size-5" />}
+            </button>
+          </div>
+          {open && (
+            <div id="mobile-panel-menu" className="max-h-[calc(100dvh-144px)] overflow-y-auto border-t border-border bg-ink-2 p-3">
+              <div className="px-1 pb-2.5">
+                <p className="truncate text-sm font-medium text-bone">{member.name}</p>
+                <p className="text-[10px] uppercase tracking-[0.18em] text-flame">{roleLabel}</p>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                {links.map((item) => (
+                  <Link
+                    key={item.href}
+                    to={item.href}
+                    onClick={() => setOpen(false)}
+                    aria-current={location === item.href ? "page" : undefined}
+                    className={`flex items-center gap-2 rounded-md px-3 py-3 text-sm ${
+                      location === item.href
+                        ? "bg-flame/15 text-bone ring-1 ring-flame/30"
+                        : "bg-ink-3/60 text-ash"
+                    }`}
+                  >
+                    <item.icon className="size-4" /> {item.label}
+                  </Link>
+                ))}
+              </div>
+              {staff.isAdmin && (
+                <button type="button" onClick={() => setPasswordOpen(true)} aria-haspopup="dialog" className="btn-ghost mt-2 w-full">
+                  <KeyRound className="size-4" aria-hidden="true" /> Alterar senha
+                </button>
+              )}
+              <div className="mt-2 flex gap-2">
+                <Link to="/" className="btn-ghost flex-1">
+                  Ver o site
+                </Link>
+                <button type="button" onClick={logout} className="btn-danger flex-1">
+                  Sair
+                </button>
+              </div>
+            </div>
+          )}
         </header>
 
-        {open && (
-          <div className="border-b border-border bg-ink-2 p-3 lg:hidden">
-            <div className="grid grid-cols-2 gap-2">
-              {links.map((item) => (
-                <Link
-                  key={item.href}
-                  to={item.href}
-                  onClick={() => setOpen(false)}
-                  className={`flex items-center gap-2 rounded-md px-3 py-3 text-sm ${
-                    location === item.href
-                      ? "bg-flame/15 text-bone ring-1 ring-flame/30"
-                      : "bg-ink-3/60 text-ash"
-                  }`}
-                >
-                  <item.icon className="size-4" /> {item.label}
-                </Link>
-              ))}
-            </div>
-            <div className="mt-2 flex gap-2">
-              <Link to="/" className="btn-ghost flex-1">
-                Ver o site
-              </Link>
-              <button type="button" onClick={logout} className="btn-danger flex-1">
-                Sair
-              </button>
-            </div>
-          </div>
-        )}
-
-        <main className="px-4 py-7 sm:px-6 lg:px-8">
+        <main className="panel-main px-3 pt-4 sm:px-6 lg:px-8 lg:py-7">
           <div className="mx-auto w-full max-w-5xl">
-            <div className="flex flex-wrap items-end justify-between gap-3">
+            <div className="flex flex-wrap items-end justify-between gap-3 border-b border-border pb-3 lg:border-0 lg:pb-0">
               <div>
-                <p className="text-eyebrow">Painel</p>
-                <h1 className="mt-1.5 text-3xl text-bone sm:text-4xl">{title}</h1>
-                {subtitle && <p className="mt-1.5 text-sm text-ash">{subtitle}</p>}
+                <p className="text-eyebrow"><span className="lg:hidden">{roleLabel}</span><span className="hidden lg:inline">Painel</span></p>
+                <h1 className="mt-1.5 text-[1.75rem] leading-tight text-bone sm:text-4xl">{title}</h1>
+                {subtitle && <p className="mt-1 text-xs leading-relaxed text-ash sm:text-sm">{subtitle}</p>}
               </div>
               <p className="hidden text-sm text-ash lg:block">
                 Olá, <span className="text-bone">{staff.name.split(" ")[0]}</span>
               </p>
             </div>
-            <div className="mt-7">{children(staff)}</div>
+            <div className="panel-screen mt-4 lg:mt-7">{children(staff)}</div>
           </div>
         </main>
+
+        <nav aria-label="Atalhos do painel" className="panel-tabbar fixed inset-x-0 bottom-0 z-[35] grid grid-cols-4 gap-1 border-t border-border bg-ink-2/95 px-2 pt-1.5 backdrop-blur lg:hidden">
+          {shortcuts.map(item => (
+            <Link key={item.href} to={item.href} onClick={() => setOpen(false)} aria-current={location === item.href ? "page" : undefined}
+              className="panel-tab flex min-h-12 flex-col items-center justify-center gap-0.5 rounded-lg text-[10px] font-medium text-ash">
+              <item.icon className="size-[18px]" /> {item.label}
+            </Link>
+          ))}
+          <button type="button" aria-controls="mobile-panel-menu" aria-expanded={open} data-active={moreActive || open}
+            onClick={() => setOpen(value => !value)} className="panel-tab flex min-h-12 flex-col items-center justify-center gap-0.5 rounded-lg text-[10px] font-medium text-ash">
+            {open ? <X className="size-[18px]" /> : <Menu className="size-[18px]" />} Mais
+          </button>
+        </nav>
       </div>
+      {staff.isAdmin && passwordOpen && (
+        <PasswordDialog
+          onClose={() => setPasswordOpen(false)}
+          onSaved={async () => {
+            setPasswordOpen(false);
+            await logout();
+            toast.push("Senha alterada. Entre com a nova senha.");
+          }}
+        />
+      )}
     </div>
   );
 }

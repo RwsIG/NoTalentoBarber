@@ -1,0 +1,21 @@
+{
+  "name": "notalento-auxiliary-tools",
+  "version": "1.0.0",
+  "private": true,
+  "dependencies": {
+    "@libsql/client": "0.17.2",
+    "drizzle-kit": "0.31.11",
+    "drizzle-orm": "0.45.2",
+    "pm2": "7.1.4"
+  },
+  "overrides": {
+    "drizzle-kit": {
+      "@esbuild-kit/core-utils": {
+        "esbuild": "0.25.12"
+      }
+    },
+    "pm2": {
+      "semver": "7.8.6"
+    }
+  }
+}

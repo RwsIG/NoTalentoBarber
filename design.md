@@ -63,3 +63,9 @@ Staff:
 - Manter grafite, Poppins e laranja do painel; verde para vagas e atendimentos concluídos. Não copiar a marca/fundo claro do exemplo.
 - Eventos clicáveis levam às ações existentes (concluir, falta, cancelar); horários livres abrem o encaixe existente.
 - Mesma experiência para proprietário e barbeiro, respeitando no servidor o escopo de agenda de cada conta.
+
+## No Talento — refinamento mobile
+- Preservar preto, dourado, Poppins e títulos atuais. No mobile, manter o menu de três linhas e incluir atalhos de Agenda, Clientes e Financeiro, mantendo as permissões. Usar cabeçalho compacto e áreas de toque confortáveis nas telas do painel; desktop mantém a barra lateral.
+- No agendamento: Voltar junto ao início da etapa. Barra de total e ação fixa somente em telas estreitas com ponteiro de toque; no computador, resumo e ações dentro do conteúdo.
+- Nossa Equipe: retrato quadrado pequeno e descrição compacta no celular; no desktop, restaurar os cartões verticais com foto grande e selo sobre a foto quando houver Instagram.
+- Agendamento: manter apenas Individuais e Combos, com cartões de serviço de altura base uniforme e espaço para títulos em duas linhas. Combos cadastrados estão na própria aba, sem sugestões de adicional ou mudanças nos serviços, preços ou layout aprovado.

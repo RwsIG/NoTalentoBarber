@@ -7,7 +7,7 @@ import { getSettings } from "../lib/shop";
  * Sem `RESEND_API_KEY` no .env nada é enviado — o cadastro continua funcionando
  * normalmente, só não sai o e-mail de boas-vindas.
  */
-const FROM = process.env.RESEND_FROM ?? "Barbearia Alerhand <onboarding@resend.dev>";
+const FROM = process.env.RESEND_FROM ?? "No Talento <onboarding@resend.dev>";
 
 function client() {
   const apiKey = process.env.RESEND_API_KEY;
@@ -39,7 +39,7 @@ export async function sendWelcomeEmail(input: {
   role: "owner" | "barber";
 }) {
   const settings = await getSettings();
-  const shopName = settings.shopName || "Barbearia Alerhand";
+  const shopName = settings.shopName || "No Talento";
   const siteUrl = process.env.WEBSITE_URL ?? "";
   const loginUrl = siteUrl ? `${siteUrl.replace(/\/$/, "")}/login` : "/login";
   const papel = input.role === "owner" ? "proprietário" : "barbeiro";

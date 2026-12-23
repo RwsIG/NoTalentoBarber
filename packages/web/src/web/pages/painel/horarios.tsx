@@ -187,7 +187,7 @@ function RulesCard({ settings }: { settings: Record<string, unknown> }) {
   const toast = useToast();
   const save = useUpdateSettings();
   const [form, setForm] = useState({
-    shopName: String(settings.shopName ?? "Barbearia Alerhand"),
+    shopName: String(settings.shopName ?? "No Talento"),
     shopPhone: String(settings.shopPhone ?? ""),
     address: String(settings.address ?? ""),
     instagram: String(settings.instagram ?? ""),
@@ -219,7 +219,7 @@ function RulesCard({ settings }: { settings: Record<string, unknown> }) {
   async function submit() {
     try {
       await save.mutateAsync({
-        shopName: form.shopName.trim() || "Barbearia Alerhand",
+        shopName: form.shopName.trim() || "No Talento",
         shopPhone: form.shopPhone.replace(/\D/g, ""),
         address: form.address.trim(),
         instagram: form.instagram.trim().replace(/^@/, ""),
@@ -402,6 +402,7 @@ function StaffHoursCard() {
   const save = useUpdateStaffHours();
 
   const [useShop, setUseShop] = useState(true);
+  const [slotStep, setSlotStep] = useState("");
   const [rows, setRows] = useState<DayRow[]>(DEFAULT_DAYS);
 
   useEffect(() => {
@@ -412,16 +413,23 @@ function StaffHoursCard() {
   useEffect(() => {
     if (!hours.data) return;
     setUseShop(hours.data.usesShopHours);
+    setSlotStep(hours.data.slotStepMin?.toString() ?? "");
     setRows(normalize(hours.data.custom.length ? hours.data.custom : hours.data.effective));
   }, [hours.data]);
 
   async function submit() {
-    if (selected === null) return;
+    if (selected === null || !hours.data) return;
+    const interval = slotStep.trim() ? Number(slotStep) : null;
+    if (!useShop && interval !== null && (!Number.isInteger(interval) || interval < 5 || interval > 120)) {
+      toast.push("Informe um intervalo de 5 a 120 minutos.", "error");
+      return;
+    }
     try {
       await save.mutateAsync({
         staffId: selected,
         useShopHours: useShop,
         days: useShop ? undefined : rows,
+        slotStepMin: useShop ? null : interval,
       });
       toast.push("Horário do funcionário salvo.", "success");
     } catch (error) {
@@ -439,7 +447,7 @@ function StaffHoursCard() {
         Use quando um barbeiro trabalha em horário diferente do da barbearia.
       </p>
 
-      {members.length === 0 ? (
+      {list.isLoading ? <PanelLoader /> : list.isError ? <EmptyState text="Não foi possível carregar a equipe." /> : members.length === 0 ? (
         <EmptyState text="Cadastre a equipe primeiro." />
       ) : (
         <>
@@ -460,8 +468,10 @@ function StaffHoursCard() {
             ))}
           </div>
 
-          {hours.isLoading ? (
+          {selected === null || hours.isLoading ? (
             <PanelLoader />
+          ) : hours.isError || !hours.data ? (
+            <EmptyState text="Não foi possível carregar o horário do funcionário." />
           ) : (
             <>
               <label className="mt-4 flex items-center gap-2 text-sm text-bone">
@@ -473,7 +483,18 @@ function StaffHoursCard() {
                 />
                 Usa o horário da barbearia
               </label>
-              {!useShop && <DayEditor days={rows} onChange={setRows} />}
+              {!useShop && (
+                <>
+                  <div className="mt-4 rounded-lg border border-border bg-ink-3/40 p-3">
+                    <label htmlFor="staff-slot-step" className="label-base">Grade individual (min)</label>
+                    <input id="staff-slot-step" type="number" inputMode="numeric" min={5} max={120} step={1}
+                      value={slotStep} onChange={(event) => setSlotStep(event.target.value)}
+                      placeholder="Padrão da barbearia" aria-describedby="staff-slot-hint" className="field mt-1 max-w-56" />
+                    <p id="staff-slot-hint" className="mt-2 text-xs text-ash">Ex.: 20 oferece 09:00, 09:20, 09:40. Deixe em branco para usar a grade da barbearia. A duração de cada serviço continua a mesma.</p>
+                  </div>
+                  <DayEditor days={rows} onChange={setRows} />
+                </>
+              )}
               <button
                 type="button"
                 className="btn-primary mt-4"

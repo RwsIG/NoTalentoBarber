@@ -28,6 +28,7 @@ call these named verbs. Never rename or remove them; their internals are free to
 | --- | --- |
 | `bun run dev` / `dev:desktop` / `dev:mobile` | Start dev server per platform |
 | `bun run build` | Build all packages |
+| `bun run tools:install` | Optional: preinstall isolated PM2 and Drizzle Kit dependencies |
 | `bun run start` | Start (or restart) the production server under pm2 (idempotent) |
 | `bun run stop` | Stop the production server |
 | `bun run lint` | Releases + conventions + oxlint |
@@ -102,10 +103,13 @@ The desktop app has no separate renderer by default. It loads the web app from `
 
 No ambiente Runable, o preview é gerenciado pela plataforma. Fora dele, inicie o desenvolvimento com `bun run dev` e a configuração privada na raiz.
 
+O **servidor alternativo** (`start`/`stop`) e os comandos de banco abaixo instalam as ferramentas auxiliares automaticamente no primeiro uso ou quando o lockfile de `tooling/auxiliary` mudar. A instalação requer Node.js, npm e acesso ao registro de pacotes (ou cache npm pronto). Se quiser adiantar esse passo, rode `bun run tools:install` na raiz. A prévia e o build Netlify não precisam dessas ferramentas.
+
 ## Database
 
+Execute na raiz ou em `packages/web`. Confira a URL do banco antes de aplicar alterações.
+
 ```sh
-cd packages/web
 bun run db:push        # Push schema to database
 bun run db:generate    # Generate migration files
 bun run db:migrate     # Run migrations

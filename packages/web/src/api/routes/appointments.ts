@@ -4,7 +4,7 @@ import { z } from "zod";
 import { base } from "../__core/app";
 import { db } from "../lib/db";
 import * as schema from "../database/schema";
-import { getEffectiveDayHours, getSettings } from "../lib/shop";
+import { getEffectiveDayHours, getSettings, getShopHours, resolveDayHours } from "../lib/shop";
 import {
   addDays,
   buildSlots,
@@ -21,8 +21,9 @@ import { withLock } from "../lib/security";
 import { staffOnly } from "../middleware/auth";
 import { clientKey } from "./clients";
 import { loadCalendar } from "../lib/agenda";
+import { isHiddenRole, isManager, visibleStaff } from "../lib/roles";
 
-const dateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Data inválida");
+const dateSchema = z.iso.date({ error: "Data inválida" });
 const timeSchema = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Horário inválido");
 
 /** Limites de tamanho dos campos que o cliente digita. */
@@ -90,7 +91,7 @@ async function quoteServices(serviceIds: number[]): Promise<Quote> {
 
 async function requireBarber(staffId: number) {
   const [member] = await db.select().from(schema.staff).where(eq(schema.staff.id, staffId));
-  if (!member || !member.active) {
+  if (!member || !member.active || isHiddenRole(member.role)) {
     throw new ORPCError("NOT_FOUND", { message: "Barbeiro não encontrado." });
   }
   return member;
@@ -119,18 +120,21 @@ async function availabilityFor(options: {
   serviceIds: number[];
   asStaff: boolean;
 }) {
-  const settings = await getSettings();
+  const [settings, , quote] = await Promise.all([
+    getSettings(), requireBarber(options.staffId), quoteServices(options.serviceIds),
+  ]);
   const now = nowInTimezone(settings.timezone);
-  await requireBarber(options.staffId);
-  const quote = await quoteServices(options.serviceIds);
-  const hours = await getEffectiveDayHours(options.staffId, dayOfWeekOf(options.date));
-  const busy = await busyOf(options.staffId, options.date);
 
   const daysAhead = daysBetween(now.date, options.date);
   const tooFar = !options.asStaff && daysAhead > settings.maxAdvanceDays;
+  const outsideWindow = tooFar || daysAhead < 0;
+  const [hours, busy] = await Promise.all([
+    getEffectiveDayHours(options.staffId, dayOfWeekOf(options.date)),
+    outsideWindow ? [] : busyOf(options.staffId, options.date),
+  ]);
 
   const slots =
-    tooFar || daysAhead < 0
+    outsideWindow
       ? []
       : buildSlots({
           date: options.date,
@@ -152,6 +156,7 @@ async function availabilityFor(options: {
     totalMin: quote.totalMin,
     items: quote.items,
     closed: !hours.isOpen,
+    shopClosed: hours.shopClosed === true,
     tooFar,
   };
 }
@@ -220,7 +225,11 @@ async function createAppointmentUnsafe(input: {
   });
 
   if (availability.closed) {
-    throw new ORPCError("CONFLICT", { message: "A barbearia está fechada nesse dia." });
+    throw new ORPCError("CONFLICT", {
+      message: availability.shopClosed
+        ? "Loja fechada nesse dia."
+        : "Esse barbeiro não atende nesse dia.",
+    });
   }
   if (!availability.slots.includes(input.startTime)) {
     throw new ORPCError("CONFLICT", {
@@ -348,7 +357,7 @@ export const appointments = {
       }),
     )
     .handler(({ input, context }) => {
-      if (context.staff.role !== "owner" && context.staff.id !== input.staffId) {
+      if (!isManager(context.staff.role) && context.staff.id !== input.staffId) {
         throw new ORPCError("FORBIDDEN", { message: "Você só pode mexer na sua agenda." });
       }
       return availabilityFor({ ...input, asStaff: true });
@@ -365,24 +374,44 @@ export const appointments = {
     )
     .handler(async ({ input, context }) => {
       await throttle(context.headers, "open-days", 20);
-      const settings = await getSettings();
+      const [settings, , quote] = await Promise.all([
+        getSettings(),
+        requireBarber(input.staffId),
+        quoteServices(input.serviceIds),
+      ]);
       const now = nowInTimezone(settings.timezone);
-      const result: Array<{ date: string; hasSlots: boolean; slotCount: number }> = [];
-      for (let i = 0; i < input.days; i++) {
-        const date = addDays(now.date, i);
-        const availability = await availabilityFor({
-          staffId: input.staffId,
-          date,
-          serviceIds: input.serviceIds,
-          asStaff: false,
-        });
-        result.push({
-          date,
-          hasSlots: availability.slots.length > 0,
-          slotCount: availability.slots.length,
-        });
+      const last = addDays(now.date, Math.min(input.days - 1, settings.maxAdvanceDays));
+      // Leia o período inteiro de uma vez, sem recarregar a equipe e os horários a cada dia.
+      const [shopHours, ownHours, bookings] = await Promise.all([
+        getShopHours(),
+        db.select().from(schema.businessHours).where(eq(schema.businessHours.staffId, input.staffId)),
+        db.select({ date: schema.appointments.date, startTime: schema.appointments.startTime, endTime: schema.appointments.endTime })
+          .from(schema.appointments)
+          .where(and(
+            eq(schema.appointments.staffId, input.staffId),
+            gte(schema.appointments.date, now.date), lte(schema.appointments.date, last),
+            ne(schema.appointments.status, "cancelled"),
+          )),
+      ]);
+      const hoursByWeekday = Array.from({ length: 7 }, (_, weekday) => resolveDayHours(
+        shopHours.find(h => h.dayOfWeek === weekday), ownHours.find(h => h.dayOfWeek === weekday),
+      ));
+      const busyByDate = new Map<string, typeof bookings>();
+      for (const booking of bookings) {
+        const group = busyByDate.get(booking.date);
+        if (group) group.push(booking);
+        else busyByDate.set(booking.date, [booking]);
       }
-      return { days: result, now };
+      const days = Array.from({ length: input.days }, (_, i) => {
+        const date = addDays(now.date, i);
+        const hours = hoursByWeekday[dayOfWeekOf(date)];
+        const slotCount = i > settings.maxAdvanceDays ? 0 : buildSlots({
+          date, hours, busy: busyByDate.get(date) ?? [], durationMin: quote.totalMin,
+          gapMin: settings.gapMin, stepMin: settings.slotStepMin, now, minLeadMin: settings.minLeadMin,
+        }).length;
+        return { date, hasSlots: slotCount > 0, slotCount, shopClosed: hours.shopClosed === true };
+      });
+      return { days, now };
     }),
 
   /** Cliente finaliza o agendamento (sem cadastro: nome + WhatsApp). */
@@ -435,7 +464,7 @@ export const appointments = {
       }),
     )
     .handler(({ input, context }) => {
-      if (context.staff.role !== "owner" && context.staff.id !== input.staffId) {
+      if (!isManager(context.staff.role) && context.staff.id !== input.staffId) {
         throw new ORPCError("FORBIDDEN", { message: "Você só pode encaixar na sua agenda." });
       }
       return createAppointment({ ...input, asStaff: true });
@@ -484,7 +513,7 @@ export const appointments = {
         .from(schema.appointments)
         .where(eq(schema.appointments.id, input.id));
       if (!found) throw new ORPCError("NOT_FOUND", { message: "Agendamento não encontrado." });
-      if (context.staff.role !== "owner" && found.staffId !== context.staff.id) {
+      if (!isManager(context.staff.role) && found.staffId !== context.staff.id) {
         throw new ORPCError("FORBIDDEN", { message: "Esse agendamento não é da sua agenda." });
       }
       if (found.status === "cancelled") {
@@ -506,7 +535,7 @@ export const appointments = {
         .from(schema.appointments)
         .where(eq(schema.appointments.id, input.id));
       if (!found) throw new ORPCError("NOT_FOUND", { message: "Agendamento não encontrado." });
-      if (context.staff.role !== "owner" && found.staffId !== context.staff.id) {
+      if (!isManager(context.staff.role) && found.staffId !== context.staff.id) {
         throw new ORPCError("FORBIDDEN", { message: "Esse agendamento não é da sua agenda." });
       }
       // reabrir um cancelado ocuparia de novo um horário que pode já ter sido vendido
@@ -550,7 +579,7 @@ export const appointments = {
         .from(schema.appointments)
         .where(eq(schema.appointments.id, input.id));
       if (!found) throw new ORPCError("NOT_FOUND", { message: "Agendamento não encontrado." });
-      if (context.staff.role !== "owner" && found.staffId !== context.staff.id) {
+      if (!isManager(context.staff.role) && found.staffId !== context.staff.id) {
         throw new ORPCError("FORBIDDEN", { message: "Esse agendamento não é da sua agenda." });
       }
       if (found.status === "cancelled") {
@@ -604,16 +633,16 @@ export const appointments = {
       const settings = await getSettings();
       const now = nowInTimezone(settings.timezone);
       const visibleStaffId =
-        context.staff.role === "owner" ? input.staffId : context.staff.id;
+        isManager(context.staff.role) ? input.staffId : context.staff.id;
 
       const barbers = await db
         .select()
         .from(schema.staff)
-        .where(eq(schema.staff.active, true))
+        .where(and(eq(schema.staff.active, true), visibleStaff))
         .orderBy(asc(schema.staff.id));
       const scope = visibleStaffId
         ? barbers.filter((b) => b.id === visibleStaffId)
-        : context.staff.role === "owner"
+        : isManager(context.staff.role)
           ? barbers
           : barbers.filter((b) => b.id === context.staff.id);
 
@@ -694,7 +723,7 @@ export const appointments = {
       }),
     )
     .handler(async ({ input, context }) => {
-      const targetStaffId = context.staff.role === "owner" ? input.staffId : context.staff.id;
+      const targetStaffId = isManager(context.staff.role) ? input.staffId : context.staff.id;
       const conditions = [
         gte(schema.appointments.date, input.from),
         lte(schema.appointments.date, input.to),

@@ -1,6 +1,4 @@
-import { defineConfig } from "drizzle-kit";
-
-export default defineConfig({
+export default {
   dialect: "turso",
   schema: "./src/api/database/schema.ts",
   out: "./drizzle",
@@ -8,4 +6,4 @@ export default defineConfig({
     url: process.env.DATABASE_URL!,
     authToken: process.env.DATABASE_AUTH_TOKEN,
   },
-});
+};

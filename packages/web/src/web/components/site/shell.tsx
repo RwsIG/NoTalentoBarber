@@ -1,18 +1,53 @@
-import { Instagram, Menu, Phone, Scissors, X } from "lucide-react";
+import { Instagram, MapPin, Menu, Phone, Scissors, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, useLocation } from "wouter";
 import { useShopInfo } from "../../queries/shop";
+import { cachedShopName, pageTitle, rememberShopName } from "../../lib/shop-name";
+
+/**
+ * Mantém o título e o ícone da aba iguais ao nome e ao logo da barbearia.
+ * Fica no topo do app, então vale para todas as páginas (site, login e painel).
+ */
+export function ShopTabIdentity() {
+  const info = useShopInfo();
+  const shopName = info.data?.settings.shopName?.trim() || "";
+  const logoUrl = info.data?.settings.logoUrl ?? null;
+
+  useEffect(() => {
+    const name = shopName || cachedShopName();
+    if (shopName) rememberShopName(shopName);
+    document.title = pageTitle(name);
+    document.querySelector('meta[property="og:title"]')?.setAttribute("content", pageTitle(name));
+  }, [shopName]);
+
+  // ícone da aba acompanha o logo trocado no painel (o favicon.ico é só o padrão inicial)
+  useEffect(() => {
+    if (!logoUrl?.startsWith("/api/media/")) return;
+    for (const link of document.querySelectorAll<HTMLLinkElement>('link[rel="icon"], link[rel="apple-touch-icon"]')) {
+      link.removeAttribute("type");
+      link.removeAttribute("sizes");
+      link.href = logoUrl;
+    }
+  }, [logoUrl]);
+
+  if (!info.data?.testSite) return null;
+  return (
+    <div data-preview-badge className="pointer-events-none fixed bottom-3 left-3 z-[60] rounded-full border border-rust/60 bg-rust/90 px-3 py-1 text-[10px] font-bold uppercase tracking-[0.16em] text-bone shadow-lg">
+      Site de teste
+    </div>
+  );
+}
+
+/** Link do Google Maps que abre direto no endereço da barbearia. */
+export function mapsUrl(address: string) {
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address.trim())}`;
+}
 
 export function Logo({ className = "" }: { className?: string }) {
   const info = useShopInfo();
   const logoUrl = info.data?.settings.logoUrl ?? null;
-  const shopName = info.data?.settings.shopName ?? "Barbearia Alerhand";
-  const displayName = shopName.replace(/^barbearia\s+/i, "") || "Alerhand";
-
-  // título da aba acompanha o nome que o dono configurou
-  useEffect(() => {
-    if (info.data) document.title = `${shopName} — Agende seu corte`;
-  }, [info.data, shopName]);
+  const shopName = info.data?.settings.shopName?.trim() || cachedShopName();
+  const displayName = shopName.replace(/^barbearia\s+/i, "") || shopName;
 
   return (
     <Link to="/" className={`flex items-center gap-2.5 ${className}`}>
@@ -45,7 +80,7 @@ export function SiteHeader() {
   const [location] = useLocation();
 
   return (
-    <header className="sticky top-0 z-50 border-b border-border bg-ink/85 backdrop-blur-md">
+    <header className="site-header sticky top-0 z-50 border-b border-border bg-ink/85 backdrop-blur-md">
       <div className="mx-auto flex h-16 w-full max-w-6xl items-center justify-between px-4 sm:px-6">
         <Logo />
 
@@ -113,7 +148,7 @@ export function SiteFooter({
 }) {
   const instaHandle = instagram?.replace(/^@/, "").trim().replace(/[^A-Za-z0-9._]/g, "");
   const info = useShopInfo();
-  const shopName = info.data?.settings.shopName || "Barbearia Alerhand";
+  const shopName = info.data?.settings.shopName?.trim() || cachedShopName();
   return (
     <footer className="border-t border-border bg-ink-2/60">
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-8 px-4 py-12 sm:px-6 md:flex-row md:items-start md:justify-between">
@@ -149,7 +184,18 @@ export function SiteFooter({
                   <Instagram className="size-4 text-flame" /> @{instaHandle}
                 </a>
               )}
-              {address && <p className="leading-relaxed">{address}</p>}
+              {address && (
+                <a
+                  href={mapsUrl(address)}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="flex items-start gap-2 leading-relaxed transition hover:text-bone"
+                  title="Abrir no Google Maps"
+                >
+                  <MapPin className="mt-0.5 size-4 shrink-0 text-flame" />
+                  <span className="underline decoration-flame/40 underline-offset-4">{address}</span>
+                </a>
+              )}
               {!phone && !address && !instaHandle && (
                 <p className="text-ash/70">Configure os dados no painel.</p>
               )}
@@ -164,6 +210,9 @@ export function SiteFooter({
               </Link>
               <Link to="/meu-agendamento" className="transition hover:text-bone">
                 Consultar / cancelar
+              </Link>
+              <Link to="/privacidade" className="transition hover:text-bone">
+                Privacidade e seus dados
               </Link>
               <Link to="/login" className="transition hover:text-bone">
                 Área da equipe
